@@ -166,6 +166,10 @@ defaults write com.apple.Dock workspaces-auto-swoosh -bool NO
 # Repeat characters when holding down a key, instead of showing accent dialog box
 defaults write -g ApplePressAndHoldEnabled -bool false
 
+# Turn off Smart Naming, which generates titles for untitled documents
+# and suggests names in save dialogs and Finder renames
+defaults write -g NSSmartNamingDisabled -bool true
+
 # Check for software updates daily instead of once per week
 defaults write com.apple.SoftwareUpdate ScheduleFrequency -int 1
 
