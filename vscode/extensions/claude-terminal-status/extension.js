@@ -25,11 +25,22 @@ const STATUS_COLORS = {
 // and go.
 const BASE_PRIORITY = 10000;
 
+// The order is a list of session IDs, saved per workspace so it survives a reload. Sessions
+// that haven't been seen in a while are forgotten, so the list doesn't grow forever.
+const ORDER_KEY = 'claudeTerminalStatus.order';
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FORGET_AFTER_MS = 30 * DAY_MS;
+
 let dots = [];
 let items = [];
+let order = { sessionIds: [], lastSeen: {} };
+let workspaceState;
 let refreshing = false;
 let refreshAgain = false;
 let disposed = false;
+
+// `/clear` starts a new session in the same terminal, and its dot should keep its place.
+const sessionIdByTerminal = new WeakMap();
 
 function listProcesses() {
   return new Promise((resolve) => {
@@ -138,6 +149,7 @@ async function buildDots() {
     if (session) {
       result.push({
         terminal,
+        sessionId: session.sessionId,
         name: session.name || terminal.name,
         status: Object.hasOwn(STATUS_COLORS, session.status) ? session.status : 'unknown',
         waitingFor: session.waitingFor,
@@ -155,36 +167,176 @@ function describe(dot) {
   return dot.status === 'unknown' ? dot.name : `${dot.name} (${dot.status})`;
 }
 
+function saveOrder(sessionIds, lastSeen) {
+  order = { sessionIds, lastSeen };
+  workspaceState.update(ORDER_KEY, order);
+}
+
+function loadOrder() {
+  const saved = workspaceState.get(ORDER_KEY);
+  const isValid = saved
+    && Array.isArray(saved.sessionIds)
+    && saved.sessionIds.every((sessionId) => typeof sessionId === 'string')
+    && saved.lastSeen
+    && typeof saved.lastSeen === 'object';
+
+  order = isValid ? saved : { sessionIds: [], lastSeen: {} };
+}
+
+// Adds new sessions to the end of the order, and forgets old ones. Returns whether the order
+// changed. `lastSeen` is only refreshed once a day, so this doesn't write to storage every poll.
+function reconcileOrder(nextDots) {
+  const sessionIds = [...order.sessionIds];
+  const lastSeen = { ...order.lastSeen };
+  const now = Date.now();
+  let changed = false;
+  const liveIds = new Set(nextDots.map((dot) => dot.sessionId));
+
+  for (const dot of nextDots) {
+    // The previous session may have been resumed in another terminal, and then it keeps its slot.
+    const previousId = sessionIdByTerminal.get(dot.terminal);
+    const isReplaced = previousId
+      && !liveIds.has(previousId)
+      && !sessionIds.includes(dot.sessionId);
+
+    if (isReplaced) {
+      const index = sessionIds.indexOf(previousId);
+      if (index !== -1) {
+        sessionIds[index] = dot.sessionId;
+        delete lastSeen[previousId];
+        changed = true;
+      }
+    }
+    sessionIdByTerminal.set(dot.terminal, dot.sessionId);
+
+    if (!sessionIds.includes(dot.sessionId)) {
+      sessionIds.push(dot.sessionId);
+      changed = true;
+    }
+    if (now - (lastSeen[dot.sessionId] || 0) > DAY_MS) {
+      lastSeen[dot.sessionId] = now;
+      changed = true;
+    }
+  }
+
+  const kept = sessionIds.filter((sessionId) => (
+    now - (lastSeen[sessionId] || 0) < FORGET_AFTER_MS
+  ));
+  if (kept.length !== sessionIds.length) {
+    for (const sessionId of sessionIds) {
+      if (!kept.includes(sessionId)) {
+        delete lastSeen[sessionId];
+      }
+    }
+    changed = true;
+  }
+
+  if (changed) {
+    saveOrder(kept, lastSeen);
+  }
+  return changed;
+}
+
+// The saved order, narrowed to the sessions that are running now.
+function arrange() {
+  const live = new Set(dots.map((dot) => dot.sessionId));
+  return order.sessionIds.filter((sessionId) => live.has(sessionId));
+}
+
+// The live active terminal, rather than the `active` flag from the last poll, because a click
+// right after switching terminals can land before that poll finishes.
+function moveActive(direction) {
+  const active = dots.find((dot) => dot.terminal === vscode.window.activeTerminal);
+  if (!active) {
+    return;
+  }
+  const arranged = arrange();
+  const from = arranged.indexOf(active.sessionId);
+  const to = from + direction;
+  if (from === -1 || to < 0 || to >= arranged.length) {
+    return;
+  }
+
+  // Swap the two, then write the running sessions back into the slots they came from, so the
+  // sessions that aren't running keep their places.
+  const slots = arranged.map((sessionId) => order.sessionIds.indexOf(sessionId));
+  [arranged[from], arranged[to]] = [arranged[to], arranged[from]];
+  const sessionIds = [...order.sessionIds];
+  slots.forEach((slot, index) => {
+    sessionIds[slot] = arranged[index];
+  });
+
+  saveOrder(sessionIds, order.lastSeen);
+  render();
+}
+
+function createItem(id, name, priority) {
+  const item = vscode.window.createStatusBarItem(id, vscode.StatusBarAlignment.Left, priority);
+  item.name = name;
+  return item;
+}
+
+function createDotItem(dot, index, priority) {
+  const item = createItem(`claudeTerminalStatus.${index}`, 'Claude Session', priority);
+
+  // The active terminal gets a ringed dot, whatever its state.
+  if (dot.active) {
+    item.text = '$(record)';
+  } else {
+    item.text = dot.status === 'unknown' ? '$(circle-outline)' : '$(circle-filled)';
+  }
+  if (Object.hasOwn(STATUS_COLORS, dot.status)) {
+    item.color = new vscode.ThemeColor(STATUS_COLORS[dot.status]);
+  }
+  item.tooltip = describe(dot);
+  item.command = {
+    command: 'claudeTerminalStatus.show',
+    title: 'Show Terminal',
+    arguments: [dot.terminal],
+  };
+  return item;
+}
+
+function createButton(id, text, tooltip, priority) {
+  const item = createItem(`claudeTerminalStatus.${id}`, 'Claude Session Order', priority);
+  item.text = text;
+  item.tooltip = tooltip;
+  item.command = `claudeTerminalStatus.${id}`;
+  return item;
+}
+
 // Status bar items can't be reordered after they're created, so they're rebuilt whenever
 // anything changes, which is rare enough that the churn doesn't matter.
 function render() {
   items.forEach((item) => item.dispose());
-  items = dots.map((dot, index) => {
-    const item = vscode.window.createStatusBarItem(
-      `claudeTerminalStatus.${index}`,
-      vscode.StatusBarAlignment.Left,
-      BASE_PRIORITY - index
-    );
-    item.name = 'Claude Session';
+  items = [];
+  let priority = BASE_PRIORITY;
 
-    // The active terminal gets a ringed dot, whatever its state.
-    if (dot.active) {
-      item.text = '$(record)';
-    } else {
-      item.text = dot.status === 'unknown' ? '$(circle-outline)' : '$(circle-filled)';
+  const dotsBySessionId = new Map();
+  for (const dot of dots) {
+    dotsBySessionId.set(dot.sessionId, [...(dotsBySessionId.get(dot.sessionId) || []), dot]);
+  }
+
+  // The buttons stay put even when the active terminal has no dot, so the dots don't shift
+  // sideways as the focus changes. The space inside each label separates it from the dots,
+  // which is narrower than a separate spacer item with its own margins and padding.
+  const showButtons = dots.length > 0;
+  if (showButtons) {
+    items.push(createButton('moveLeft', '$(arrow-left) ', 'Move this session left', priority--));
+  }
+
+  let dotIndex = 0;
+  for (const sessionId of arrange()) {
+    for (const dot of dotsBySessionId.get(sessionId) || []) {
+      items.push(createDotItem(dot, dotIndex++, priority--));
     }
-    if (Object.hasOwn(STATUS_COLORS, dot.status)) {
-      item.color = new vscode.ThemeColor(STATUS_COLORS[dot.status]);
-    }
-    item.tooltip = describe(dot);
-    item.command = {
-      command: 'claudeTerminalStatus.show',
-      title: 'Show Terminal',
-      arguments: [dot.terminal],
-    };
-    item.show();
-    return item;
-  });
+  }
+
+  if (showButtons) {
+    items.push(createButton('moveRight', ' $(arrow-right)', 'Move this session right', priority--));
+  }
+
+  items.forEach((item) => item.show());
 }
 
 // A refresh requested while one is running is run once afterward, so the last change is never
@@ -199,8 +351,10 @@ async function refresh() {
     do {
       refreshAgain = false;
       const next = await buildDots();
-      const changed = next.length !== dots.length || next.some((dot, index) => (
+      const orderChanged = reconcileOrder(next);
+      const changed = orderChanged || next.length !== dots.length || next.some((dot, index) => (
         dot.terminal !== dots[index].terminal
+        || dot.sessionId !== dots[index].sessionId
         || dot.name !== dots[index].name
         || dot.status !== dots[index].status
         || dot.waitingFor !== dots[index].waitingFor
@@ -219,6 +373,8 @@ async function refresh() {
 }
 
 function activate(context) {
+  workspaceState = context.workspaceState;
+  loadOrder();
   const timer = setInterval(refresh, POLL_INTERVAL_MS);
 
   context.subscriptions.push(
@@ -235,6 +391,8 @@ function activate(context) {
         terminal.show();
       }
     }),
+    vscode.commands.registerCommand('claudeTerminalStatus.moveLeft', () => moveActive(-1)),
+    vscode.commands.registerCommand('claudeTerminalStatus.moveRight', () => moveActive(1)),
     vscode.window.onDidOpenTerminal(() => refresh()),
     vscode.window.onDidCloseTerminal(() => refresh()),
     vscode.window.onDidChangeActiveTerminal(() => refresh())
