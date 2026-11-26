@@ -19,9 +19,10 @@ It decides six things, and the strongest verdict wins (deny, then ask, then sile
   - A destructive git subcommand, mirroring the `Bash(git ...)` entries in `permissions.deny`, is
     denied wherever it appears.
   - `find` is denied wherever it runs, in favor of `fd`, and `grep` in favor of `rg`, whose config
-    keeps a recursive search out of denied files. A program that `fd -x` or `-X` runs is
-    asked about unless it only reads, because `settings.json` allows `Bash(fd *)` and a prefix
-    can't see what `-x` runs. `rm` and `mv` there are denied.
+    keeps a recursive search out of denied files. The one exception is the exact `find` commands
+    in `ALLOWED_FIND_COMMANDS`, which a plugin's skill runs when it loads. A program that `fd -x`
+    or `-X` runs is asked about unless it only reads, because `settings.json` allows
+    `Bash(fd *)` and a prefix can't see what `-x` runs. `rm` and `mv` there are denied.
   - Everything else is left to `settings.json` and the other hooks.
 
 Runs unfiltered on every Bash call, because a chain or a nested git command can begin with any
@@ -74,6 +75,19 @@ GIT_RETARGETING_ENV = frozenset({'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', '
 # `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`, and friends inject
 # config, which can name programs for git to run.
 GIT_CONFIG_ENV_PREFIX = 'GIT_CONFIG'
+
+# The `claude-security` plugin's skill lists its earlier report folders with these when it loads,
+# and the skill fails to load if they're denied. Both only print paths. `settings.json` allows the
+# same strings exactly, so a plugin update that changes them is denied again until both are updated.
+REPORT_FOLDER_PATTERN = 'CLAUDE-SECURITY-20' + '[0-9]' * 6 + '-' + '[0-9]' * 6
+ALLOWED_FIND_COMMANDS = frozenset({
+    ('find', '.', '-maxdepth', '1', '-type', 'd', '-name', REPORT_FOLDER_PATTERN),
+    (
+        'find', '.', '-maxdepth', '2', '-name', REPORT_FOLDER_PATTERN, '-o', '-name',
+        'analysis.json', '!', '-path', './analysis.json', '-print', '-o', '-type', 'd', '!',
+        '-name', '.', '-prune',
+    ),
+})
 
 # Global options that retarget git the same way the variables above do.
 GIT_RETARGETING_OPTIONS = frozenset({'--git-dir', '--work-tree'})
@@ -527,9 +541,24 @@ def judge_fd_command(command):
     )
 
 
+def is_allowed_find_command(command):
+    """True when the command is exactly one of `ALLOWED_FIND_COMMANDS`, run bare at the top level.
+
+    Each word has to be literal, so a glob, brace, or tilde can't turn it into a different command,
+    and nothing can be wrapped around it, assigned before it, or redirected.
+    """
+    if command.nested or command.wrappers or command.assigns or command.redirects:
+        return False
+    if command.dynamic_args or command.opaque:
+        return False
+    if not all(word.literal for word in command.words):
+        return False
+    return tuple(word.value for word in command.words) in ALLOWED_FIND_COMMANDS
+
+
 def find_denied(command):
     """Deny `find` wherever it runs, since `fd` does the same job in a shape this hook can read."""
-    if command.name != 'find':
+    if command.name != 'find' or is_allowed_find_command(command):
         return None
     return DENY, (
         '`find` is denied. Use `fd` instead, following the `find`/`fd` bullet in '

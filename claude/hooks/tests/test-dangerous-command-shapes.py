@@ -234,6 +234,34 @@ class FindTest(HookTestCase):
             with self.subTest(command=command):
                 self.assertDenies(command)
 
+    def test_allowed_find_commands_are_silent(self):
+        pattern = 'CLAUDE-SECURITY-20' + '[0-9]' * 6 + '-' + '[0-9]' * 6
+        for command in (
+            f'find . -maxdepth 1 -type d -name "{pattern}"',
+            f'find . -maxdepth 2 -name "{pattern}" -o -name analysis.json ! -path ./analysis.json '
+            f'-print -o -type d ! -name . -prune',
+        ):
+            with self.subTest(command=command):
+                self.assertSilent(command)
+
+    def test_variants_of_allowed_find_commands_are_denied(self):
+        pattern = 'CLAUDE-SECURITY-20' + '[0-9]' * 6 + '-' + '[0-9]' * 6
+        allowed = f'find . -maxdepth 1 -type d -name "{pattern}"'
+        for command in (
+            f'find . -maxdepth 1 -type d -name {pattern}',
+            f'find . -maxdepth 1 -type d -name "{pattern}" -delete',
+            f'find ~ -maxdepth 1 -type d -name "{pattern}"',
+            f'/usr/bin/find . -maxdepth 1 -type d -name "{pattern}"',
+            f'FOO=1 {allowed}',
+            f'env {allowed}',
+            f'{allowed} > out.txt',
+            f'echo $({allowed})',
+            f"bash -c '{allowed}'",
+            f'xargs {allowed}',
+        ):
+            with self.subTest(command=command):
+                self.assertDenies(command)
+
     def test_find_in_an_argument_is_silent(self):
         for command in ('rg find', 'fd find', "git log --grep 'find'"):
             with self.subTest(command=command):
