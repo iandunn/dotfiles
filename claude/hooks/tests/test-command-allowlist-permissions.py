@@ -645,6 +645,168 @@ class ForgeApiTest(DecisionTest):
                 self.assertAsks(command)
 
 
+class SvnTest(DecisionTest):
+    """Only Ian writes to an SVN server, so those subcommands are refused however spelled."""
+
+    def test_reads_allowed(self):
+        for command in (
+            'svn status',
+            'svn st -q --ignore-externals',
+            'svn diff -r 1999:2000 https://develop.svn.wordpress.org/trunk',
+            'svn log -r 14377 https://develop.svn.wordpress.org/trunk',
+            'svn log --search commit -l 1 https://develop.svn.wordpress.org/trunk',
+            'svn blame https://develop.svn.wordpress.org/trunk/src/wp-includes/formatting.php',
+            'svn info --show-item relative-url',
+            'svn cat https://develop.svn.wordpress.org/trunk/src/index.php',
+            'svn ls https://develop.svn.wordpress.org/branches',
+            'svn propget svn:log --revprop -r 59000 https://develop.svn.wordpress.org',
+            'svn pl -v .',
+            'svn help commit',
+            'svn --version',
+            '/opt/homebrew/bin/svn log -l 1 https://develop.svn.wordpress.org/trunk',
+        ):
+            self.assertAllows(command)
+
+    def test_reads_from_the_working_copys_repository_ask(self):
+        for command in (
+            'svn log',
+            'svn log -l 1',
+            'svn blame src/index.php',
+            'svn ls ^/branches',
+            'svn status -u',
+            'svn st -qu',
+            'svn diff -r 1999:2000',
+            'svn info -r HEAD',
+            'svn propget svn:log --revprop -r 5',
+        ):
+            self.assertAsks(command)
+
+    def test_url_authority_is_read_the_way_svn_reads_it(self):
+        for command in (
+            'svn log https://evil.example#@develop.svn.wordpress.org/trunk',
+            "svn log 'https://evil.example?@develop.svn.wordpress.org/trunk'",
+        ):
+            self.assertAsks(command)
+        self.assertAllows('svn log https://user@develop.svn.wordpress.org:443/trunk')
+
+    def test_targets_file_asks(self):
+        self.assertAsks('svn log --targets list.txt')
+
+    def test_peg_revision_or_a_path_beside_a_url_asks(self):
+        for command in (
+            'svn log ./https://core.svn.wordpress.org/../..',
+            'svn status -u ./https://core.svn.wordpress.org/../..',
+            'svn blame src/https://core.svn.wordpress.org/../../index.php',
+            'svn diff src/index.php',
+            'svn cat src/index.php',
+            'svn ls --include-externals https://plugins.svn.wordpress.org/x/trunk',
+            'svn cat src/index.php@HEAD',
+            'svn info .@HEAD',
+            'svn ls . https://develop.svn.wordpress.org/trunk',
+            'svn info /tmp/wc https://develop.svn.wordpress.org/trunk -rHEAD',
+            'svn diff --old=. --new=https://develop.svn.wordpress.org/trunk',
+        ):
+            self.assertAsks(command)
+
+    def test_very_long_argument_asks_quickly(self):
+        self.assertAsks('svn info ' + 'a' * 100000 + ' https://develop.svn.wordpress.org/x')
+
+    def test_assignment_naming_svn_does_not_soften_a_write(self):
+        self.assertDenies('FOO=svn svn commit -m x')
+
+    def test_writes_denied(self):
+        for command in (
+            'svn commit -m x',
+            'svn ci -m x src',
+            'svn import . https://example.invalid/x -m x',
+            'svn cp ^/trunk ^/branches/7.2 -m x',
+            'svn mkdir -m x https://example.invalid/x',
+            'svn rm --targets list.txt -m x',
+            'svn propset svn:log --revprop -r 5 x',
+            'svn lock file.php',
+            'svn unlock file.php',
+            'svnmucc -m x mkdir https://example.invalid/x',
+            'svnmucc --version',
+            'svnsync sync https://example.invalid/x',
+            'svnrdump load https://example.invalid/x',
+            '/opt/homebrew/bin/svn ci -m x',
+        ):
+            self.assertDenies(command)
+
+    def test_writes_after_a_leading_option_denied(self):
+        for command in (
+            'svn -m x mkdir https://example.invalid/x',
+            'svn --non-interactive commit -m x',
+            'svn --force unlock file.php',
+            'svn -q copy ^/trunk ^/tags/x -m x',
+            'svnrdump -q load https://example.invalid/x',
+        ):
+            self.assertDenies(command)
+
+    def test_writes_wrapped_or_nested_denied(self):
+        for command in (
+            "bash -c 'svn commit -m x'",
+            "sh -c 'svn mkdir -m x https://example.invalid/x'",
+            "eval 'svn mkdir -m x https://example.invalid/x'",
+            'command svn ci -m x',
+            'env svn ci -m x',
+            'nohup svn commit -m x',
+            'echo $(svn commit -m x)',
+        ):
+            self.assertDenies(command)
+
+    def test_write_name_as_an_operand_of_a_read_allowed(self):
+        self.assertAllows('svn status rm')
+
+    def test_expansions_ask(self):
+        for command in (
+            'svn ${X:-commit} -m x',
+            'svn {mkdir,-q} -m x https://example.invalid/x',
+        ):
+            self.assertAsks(command)
+
+    def test_other_subcommands_ask(self):
+        for command in (
+            'svn up', 'svn revert -R .', 'svn add new.php', 'svn switch ^/trunk', 'svn',
+        ):
+            self.assertAsks(command)
+
+    def test_read_after_a_leading_option_asks(self):
+        self.assertAsks('svn -r 5 log')
+
+    def test_reads_that_can_run_a_program_ask(self):
+        for command in (
+            'svn diff --diff-cmd /tmp/x',
+            'svn diff --diff-cmd=/tmp/x',
+            'svn log --config-option config:tunnels:ssh=x svn+ssh://example.invalid/x',
+            'svn cat --config-dir /tmp/x https://develop.svn.wordpress.org/trunk/x',
+        ):
+            self.assertAsks(command)
+
+    def test_reads_from_other_hosts_ask(self):
+        for command in (
+            'svn log https://example.invalid/x',
+            'svn cat svn+ssh://develop.svn.wordpress.org/trunk/x',
+            'svn log https://user@example.invalid/x',
+            'svn diff --old=https://example.invalid/x --new=https://develop.svn.wordpress.org/x',
+            'svn cat file:///tmp/repo/x',
+        ):
+            self.assertAsks(command)
+
+    def test_svnsync_and_svnrdump_reads_ask(self):
+        self.assertAsks('svnsync info https://example.invalid/x')
+        self.assertAsks('svnrdump dump https://example.invalid/x')
+
+    def test_unlisted_binary_path_denied(self):
+        self.assertDenies('/usr/local/bin/svn log')
+
+    def test_git_svn_is_left_to_other_hooks(self):
+        self.assertSilent('git svn log')
+
+    def test_svn_as_data_is_left_alone(self):
+        self.assertSilent('rg svn src')
+
+
 class McpInputTest(DecisionTest):
     """The Local WP MCP server passes bare WP-CLI arguments with no `wp` and a leading `--url=`."""
 

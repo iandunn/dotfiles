@@ -4,7 +4,8 @@ Auto-approves CLI subcommands that appear on a per-command allowlist, and forces
 every other invocation of a covered command. Lines that never run a covered command exit
 silently, so `settings.json` rules apply to them normally. A few shapes are denied outright
 rather than prompted: a VIP target named any way other than a single leading `@org.env` token,
-a covered binary at a path outside `BINARY_ALLOWED_PATHS`, and a line that runs a covered command
+a covered binary at a path outside `BINARY_ALLOWED_PATHS`, a Subversion command that can write to
+a server (`SVN_REMOTE_WRITES`), and a line that runs a covered command
 alongside another one with `;`, `&`, `|`, a newline, or a compound command, where splitting it
 into one call per command is a fix the caller can always apply. Add a new CLI by adding an entry
 to COMMANDS; nothing else needs to change.
@@ -437,6 +438,79 @@ FORGE_REPO_VIEW_VALUE_FLAGS = frozenset(
     {'-b', '-F', '-q', '-t', '--branch', '--jq', '--json', '--output', '--template'}
 )
 
+# Subversion subcommands an agent may run, under every alias svn accepts. They only read, and the
+# `wordpress-core-contributing` skill limits agents to them. Everything else svn does is Ian's to
+# run by hand.
+SVN_READ_ALLOWED = frozenset({
+    '?', 'ann', 'annotate', 'blame', 'cat', 'di', 'diff', 'h', 'help', 'info', 'list', 'log', 'ls',
+    'pg', 'pget', 'pl', 'plist', 'praise', 'propget', 'proplist', 'st', 'stat', 'status',
+})
+
+# Subcommands that can write to a repository on a server, under every alias, for each Subversion
+# client. They're refused whatever their operands are, because a URL can arrive in a `--targets`
+# file or a working copy can stand in for one, and a refusal can't be approved at a prompt the way
+# an `ask` can. `None` means everything the program does writes. svn reads options anywhere on the
+# line, so a write subcommand after a leading option is refused too.
+SVN_REMOTE_WRITES = {
+    'svn': frozenset({
+        'ci', 'commit', 'copy', 'cp', 'del', 'delete', 'import', 'lock', 'mkdir', 'move', 'mv',
+        'pd', 'pdel', 'pe', 'pedit', 'propdel', 'propedit', 'propset', 'ps', 'pset', 'remove',
+        'ren', 'rename', 'rm', 'unlock',
+    }),
+    'svnmucc': None,
+    'svnrdump': frozenset({'load'}),
+    'svnsync': frozenset({'copy-revprops', 'init', 'initialize', 'sync', 'synchronize'}),
+}
+
+# Read-only svn options that run a program, load configuration that can name one, like a
+# `diff-cmd` or an `ssh` tunnel, read more targets from a file whose URLs this hook can't see, or
+# follow `svn:externals` to whatever host a repository's author named.
+SVN_UNCHECKABLE_OPTIONS = frozenset({
+    '--config-dir', '--config-option', '--diff-cmd', '--diff3-cmd', '--editor-cmd',
+    '--include-externals', '--targets',
+})
+
+# Read-only subcommands that run entirely on a working copy, without contacting its repository,
+# as long as no option in `SVN_REPOSITORY_OPTIONS` asks for another revision. The others always
+# contact the repository, which might be on any host. `cat` and `diff` aren't here, because they
+# contact it in a working copy checked out with `--store-pristine=no`.
+SVN_LOCAL_READS = frozenset({
+    '?', 'h', 'help', 'info', 'pg', 'pget', 'pl', 'plist', 'propget', 'proplist', 'st', 'stat',
+    'status',
+})
+SVN_REPOSITORY_OPTIONS = frozenset({
+    '--change', '--new', '--old', '--revision', '--revprop', '--show-updates',
+})
+SVN_REPOSITORY_SHORT_OPTIONS = frozenset({'c', 'r', 'u'})
+
+# The read options that take a value, so the word after one isn't an operand. `--old` and `--new`
+# take a path or URL, which is checked like an operand.
+SVN_VALUE_OPTIONS = frozenset({
+    '--change', '--changelist', '--cl', '--depth', '--encoding', '--extensions', '--limit',
+    '--new', '--old', '--password', '--revision', '--search', '--search-and', '--show-item',
+    '--trust-server-cert-failures', '--username', '--with-revprop',
+})
+SVN_URL_VALUE_OPTIONS = frozenset({'--new', '--old'})
+SVN_SHORT_VALUE_OPTIONS = frozenset({'c', 'l', 'r', 'x'})
+
+SVN_LONGEST_WORD = 4096
+
+# Hosts an allowlisted svn read may name in a URL. Any other host could receive whatever the URL
+# carries, and `svn+ssh://` runs a tunnel program, so those ask instead. A read that contacts a
+# working copy's repository without naming its URL asks too, because that URL could be anywhere.
+SVN_READ_HOSTS = frozenset({
+    'core.svn.wordpress.org',
+    'develop.svn.wordpress.org',
+    'i18n.svn.wordpress.org',
+    'meta.svn.wordpress.org',
+    'plugins.svn.wordpress.org',
+    'themes.svn.wordpress.org',
+})
+SVN_READ_SCHEMES = frozenset({'http', 'https', 'svn'})
+# A URL's scheme and authority. svn ends the authority at the first `/`, `?`, or `#`, and the host
+# follows the last `@` in it, so `https://a.example#@b.example/` connects to `a.example`.
+SVN_URL = re.compile(r'([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)')
+
 # Where Local's "Install Local CLI" preference puts its launcher. It resolves here only so that
 # `LOCALWP_CANONICAL_SPELLING` can deny it with a reason that names the fix.
 LOCALWP_BINARY = os.path.expanduser('~/Library/Application Support/Local/bin/localwp')
@@ -464,6 +538,14 @@ BINARY_ALLOWED_PATHS = {
     LOCALWP_BINARY: 'localwp',
     '/opt/homebrew/bin/gh': 'gh',
     '/opt/homebrew/bin/glab': 'glab',
+    'svn': 'svn',
+    'svnmucc': 'svnmucc',
+    'svnrdump': 'svnrdump',
+    'svnsync': 'svnsync',
+    '/opt/homebrew/bin/svn': 'svn',
+    '/opt/homebrew/bin/svnmucc': 'svnmucc',
+    '/opt/homebrew/bin/svnrdump': 'svnrdump',
+    '/opt/homebrew/bin/svnsync': 'svnsync',
 }
 
 # Programs that run their arguments, or a file they name, in a way `bash_ast` can't follow: on
@@ -576,6 +658,20 @@ COMMANDS = {
         'help_flags': frozenset({'-h', '--help'}),
         'api_value_flags': GLAB_API_VALUE_FLAGS,
         'api_switches': GLAB_API_SWITCHES,
+    },
+    'svn': {
+        'allowed': SVN_READ_ALLOWED,
+        'normalizer': 'svn',
+    },
+    'svnmucc': {
+        'allowed': [],
+    },
+    'svnrdump': {
+        'allowed': ['--version', 'help'],
+    },
+    # `settings.json` denies every `svnsync` command, so allowing one here would have no effect.
+    'svnsync': {
+        'allowed': [],
     },
 }
 
@@ -1235,12 +1331,119 @@ def decide_forge(name, tokens, config):
     return ALLOW, f'"{name} {path}" is allowlisted'
 
 
+def svn_write_refusal(base_command, words):
+    """Return why a Subversion client's literal words write to a server, or None.
+
+    svn treats the first word that isn't an option as the subcommand, so when that's the first
+    word, it's the only one checked, and `svn log rm` stays a read. When an option comes first,
+    any write subcommand among the words counts, because telling an option's value from the
+    subcommand would take svn's whole option table.
+    """
+    writes = SVN_REMOTE_WRITES[base_command]
+    if writes is None:
+        return f'{base_command} only commits to a repository, which only Ian may do'
+
+    values = [word.value if word.literal else None for word in words]
+    if base_command == 'svn' and values[:1] and values[0] and not values[0].startswith('-'):
+        values = values[:1]
+    subcommand = next((value for value in values if value in writes), None)
+    if subcommand is None:
+        return None
+    return (
+        f'"{base_command} {subcommand}" can write to a repository on a server, which only Ian may '
+        'do. Ask Ian to run it rather than rewording the command.'
+    )
+
+
+def decide_svn(tokens, config, raw):
+    """Decide an svn invocation that `svn_write_refusal` already let through."""
+    if tokens in (['--version'], ['--version', '--quiet'], ['--version', '-q'], ['--help'], ['-h']):
+        return ALLOW, f'"svn {tokens[0]}" only prints usage or the version'
+    if not tokens or tokens[0].startswith('-'):
+        return ASK, 'svn reads its subcommand after the options, so put the subcommand first'
+
+    subcommand = tokens[0]
+    if subcommand not in config['allowed']:
+        return ASK, f'"svn {subcommand}" is not on the read-only svn list'
+
+    for token in tokens[1:]:
+        # The URL pattern is slow on a very long word, and a hook that times out has no opinion.
+        if len(token) > SVN_LONGEST_WORD:
+            return ASK, 'an svn argument is too long for this hook to check in time'
+        if token.partition('=')[0] in SVN_UNCHECKABLE_OPTIONS:
+            return ASK, f'"{token}" can make svn run a program or read targets from a file'
+        if '^/' in token:
+            return ASK, f'"{token}" names the working copy\'s repository, which could be anywhere'
+        urls = SVN_URL.findall(token)
+        if token.count('://') != len(urls):
+            return ASK, f'"{token}" may name a URL this hook cannot read'
+        for scheme, authority in urls:
+            host = authority.rsplit('@', 1)[-1].split(':', 1)[0].lower()
+            if scheme.lower() not in SVN_READ_SCHEMES or host not in SVN_READ_HOSTS:
+                return ASK, f'"{token}" names a host or scheme outside SVN_READ_HOSTS'
+
+    operands, contacts_repository = svn_operands(tokens[1:])
+    if subcommand in ('pg', 'pget', 'propget'):
+        # The property name comes first.
+        operands = operands[1:]
+    # svn only reads a word as a URL when it starts with the scheme, so `./https://host/../..` is a
+    # working-copy path.
+    local_paths = [operand for operand in operands if not SVN_URL.match(operand)]
+    # A peg revision like `file@HEAD` makes svn look the path up in the repository.
+    if subcommand not in SVN_LOCAL_READS or any('@' in path for path in local_paths):
+        contacts_repository = True
+    if contacts_repository and (local_paths or not operands):
+        return ASK, (
+            f'"svn {subcommand}" contacts the working copy\'s repository, which could be on any '
+            'host. Name the URL instead.'
+        )
+    return ALLOW, f'"svn {subcommand}" only reads'
+
+
+def svn_operands(tokens):
+    """Return the operands of an svn read, and whether an option makes it contact the repository.
+
+    An option this hook doesn't know is assumed to take no value, so if it does, its value is
+    counted as an operand, which can only make the read ask.
+    """
+    operands = []
+    contacts_repository = False
+    pending = None
+    options_ended = False
+    for token in tokens:
+        if pending:
+            if pending in SVN_URL_VALUE_OPTIONS:
+                operands.append(token)
+            pending = None
+        elif options_ended or not token.startswith('-') or token == '-':
+            operands.append(token)
+        elif token == '--':
+            options_ended = True
+        elif token.startswith('--'):
+            name, has_value, value = token.partition('=')
+            contacts_repository = contacts_repository or name in SVN_REPOSITORY_OPTIONS
+            if name in SVN_URL_VALUE_OPTIONS and has_value:
+                operands.append(value)
+            elif name in SVN_VALUE_OPTIONS and not has_value:
+                pending = name
+        else:
+            for index, letter in enumerate(token[1:], start=1):
+                contacts_repository = contacts_repository or letter in SVN_REPOSITORY_SHORT_OPTIONS
+                if letter in SVN_SHORT_VALUE_OPTIONS:
+                    # The rest of the cluster is the value, or the next word is.
+                    if index == len(token) - 1:
+                        pending = '-' + letter
+                    break
+    return operands, contacts_repository
+
+
 NORMALIZERS = {
     'wp': decide_wp,
     'vip': decide_vip,
     'localwp': decide_localwp,
     'gh': lambda tokens, config, raw: decide_forge('gh', tokens, config),
     'glab': lambda tokens, config, raw: decide_forge('glab', tokens, config),
+    'svn': decide_svn,
 }
 
 
@@ -1339,6 +1542,13 @@ def judge_command(command, raw_line):
             return ASK, f'{command.opaque}, so it might run a covered command', False
         return None
     program = command.words[0]
+
+    # A write is refused before any check below can turn it into a prompt, so an environment
+    # assignment, a wrapper, a substitution, or `bash -c` doesn't make it approvable.
+    if program.names_a_program and command.name in SVN_REMOTE_WRITES:
+        refusal = svn_write_refusal(command.name, command.words[1:])
+        if refusal:
+            return DENY, refusal, True
 
     # An environment value that names a covered program can be run by the command, like
     # `PAGER='wp db reset' man ls`.

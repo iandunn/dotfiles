@@ -1168,6 +1168,10 @@ GIT_PUSHING_SUBCOMMANDS = frozenset({
     'daemon', 'instaweb',
 })
 
+# `git svn` commands that write to the Subversion server. They're refused rather than prompted,
+# because only Ian commits to SVN.
+GIT_SVN_REMOTE_WRITES = frozenset({'branch', 'commit-diff', 'dcommit', 'set-tree', 'tag'})
+
 # Subcommands that settings.json denies or asks about by prefix, like `Bash(git clean*)`. A `-C`
 # ahead of the subcommand, or a leading `command`, defeats every one of those prefixes, so the hook
 # asks on their behalf.
@@ -2052,6 +2056,16 @@ def decide_tokens(tokens, command, command_line, cwd):
     git_globals, subcommand, subcommand_index = git_globals_and_subcommand(tokens)
     if subcommand is None:
         return None
+    # A refusal comes before the global-option check below, which would only prompt.
+    if subcommand == 'svn':
+        # git-svn takes the first argument that names one of its commands, wherever it sits.
+        svn_write = next(
+            (token for token in tokens[subcommand_index + 1:] if token in GIT_SVN_REMOTE_WRITES),
+            None,
+        )
+        if svn_write:
+            return 'deny', (f'git svn {svn_write} can write to a Subversion server, which only '
+                            'Ian may do. Ask Ian to run it rather than rewording the command.')
     # A global other than one `-C` can aim git at another repository (`--git-dir`), change what
     # it runs (`-c core.pager=...`), or turn any name into any subcommand (`-c alias.x=push`),
     # so no verdict below can be trusted once one is present, whatever the subcommand.

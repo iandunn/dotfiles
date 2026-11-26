@@ -313,10 +313,16 @@ class LinkedWorktreeTest(unittest.TestCase):
             self.assertInMainTree(ASK, command)
 
     def test_publishing_subcommands_ask(self):
-        for command in ('git send-email --to x@example.test HEAD~1', 'git svn dcommit',
+        for command in ('git send-email --to x@example.test HEAD~1', 'git svn fetch',
                         'git lfs push origin main', 'git p4 submit', 'git daemon --export-all',
                         'git imap-send', 'git instaweb'):
             self.assertInMainTree(ASK, command)
+
+    def test_git_svn_writes_denied(self):
+        for command in ('git svn dcommit', 'git -C . svn dcommit', 'git -c x=y svn set-tree x',
+                        'git --no-pager svn tag 6.9.1', 'command git svn branch x',
+                        'git svn --dry-run commit-diff a b'):
+            self.assertInMainTree(DENY, command)
 
     def test_push_plumbing_asks(self):
         for command in ('git send-pack --all git@github.com:x/y.git',
