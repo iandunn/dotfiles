@@ -31,6 +31,15 @@ Interactive replies to me aren't covered here. Their rules live in the Response 
 - None of this reaches a string some system consumes -- a `date()` or `strftime()` format, an argument to a shell command, a filename, or a log line quoted verbatim. Those keep whatever format they require.
 
 
+## Proper Names
+
+- Write `WordPress` with a capital `P`, never `Wordpress` or `wordpress`.
+
+- WordPress Core is a proper name, so capitalize it whenever "core" means WordPress Core, its codebase, or its team: `WordPress Core`, `Core's conventions`, `a Core committer`. That holds even when `Core` stands alone, and in code comments and docblocks inside `wordpress-develop`, even where nearby comments use lowercase. Other meanings of the word stay lowercase, like "the core of the problem" or "a CPU core".
+
+- Neither rule reaches a path, URL, slug, code identifier, channel name, or a site name taken from a URL, like `wordpress-develop`, `make.wordpress.org/core`, `make/core`, or `#core`. Text quoted verbatim, like a ticket title, someone else's comment, or an error message, keeps its original spelling too.
+
+
 ## Code and Data Samples
 
 Applies anywhere a person reads the sample: an issue or PR body, a commit message, a ticket comment, a code review, documentation, Slack, email.
