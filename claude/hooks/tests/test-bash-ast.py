@@ -422,6 +422,15 @@ class FailureTest(unittest.TestCase):
         finally:
             bash_ast.find_shfmt = original
 
+    def test_carriage_return_raises(self):
+        for line in ('rm a \r# b', 'echo a\rb'):
+            with self.subTest(line=line):
+                with self.assertRaises(bash_ast.ParseError):
+                    bash_ast.parse(line)
+
+    def test_carriage_return_in_a_reparsed_string_is_opaque(self):
+        self.assertTrue(any(c.opaque for c in commands("bash -c $'rm a \\r# b'")))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -534,6 +534,10 @@ def find_shfmt():
 
 
 def syntax_tree(text):
+    # shfmt splits words on a carriage return and bash doesn't, so the hooks could see a different
+    # argv than bash runs, and ` \r#` would hide every word after it as a comment.
+    if '\r' in text:
+        raise ParseError('it has a carriage return, which shfmt and bash split differently')
     shfmt = find_shfmt()
     if shfmt is None:
         raise ParseError('shfmt is not installed, so this line cannot be parsed')
