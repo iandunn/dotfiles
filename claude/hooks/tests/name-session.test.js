@@ -5,11 +5,14 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const HOOK = join(dirname(dirname(fileURLToPath(import.meta.url))), "name-session.js");
 const SESSION_ID = "11111111-2222-3333-4444-555555555555";
+
+// Inside the folder the ticket lookup is allowed in, relative to the sandbox's `HOME`.
+const PROJECT = join("local-sites", "10up", "project");
 
 // A stand-in for the `claude` CLI, so the tests never call the API. It logs each call's arguments
 // and stdin, then prints `FAKE_CLAUDE_OUTPUT` for a title call or `FAKE_LOOKUP_OUTPUT` for a ticket
@@ -32,7 +35,8 @@ process.exit(Number(process.env.FAKE_CLAUDE_EXIT || 0));
   chmodSync(fakeClaude, 0o755);
   mkdirSync(join(directory, "titles"));
   mkdirSync(join(directory, "tabs"));
-  mkdirSync(join(directory, "project"));
+  mkdirSync(join(directory, PROJECT), { recursive: true });
+  mkdirSync(join(directory, "other"));
   return directory;
 }
 
@@ -52,6 +56,7 @@ function environment(directory, { output = "Fake title", lookupOutput = "NONE", 
     TERM_PROGRAM: "",
     CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "",
     CLAUDE_CODE_ENTRYPOINT: "cli",
+    CLAUDE_PROJECT_DIR: "",
     ...env,
   };
 }
@@ -72,7 +77,7 @@ function prompt(directory, input, options = {}) {
       ? input
       : JSON.stringify({
           session_id: SESSION_ID,
-          cwd: join(directory, "project"),
+          cwd: join(directory, PROJECT),
           transcript_path: join(directory, "transcript.jsonl"),
           ...input,
         });
@@ -94,7 +99,8 @@ function refresh(directory, job, options = {}) {
         firstPrompt: job.prompt,
         currentTitle: null,
         transcriptPath: join(directory, "transcript.jsonl"),
-        cwd: join(directory, "project"),
+        cwd: join(directory, PROJECT),
+        firstPromptOrigin: { cwd: join(directory, PROJECT), projectDirectory: join(directory, PROJECT) },
         ...job,
       }),
     ],
@@ -132,7 +138,12 @@ test("titles the first prompt of a new session", withSandbox((directory) => {
   const { exitCode, stdout } = prompt(directory, { prompt: "WEB-1234 Fix the footer" }, { output: "1234 Footer fix\n" });
   assert.equal(exitCode, 0);
   assert.equal(titleFrom(stdout), "1234 Footer fix");
-  assert.deepEqual(readState(directory), { applied: "1234 Footer fix", firstPrompt: "WEB-1234 Fix the footer", sequence: 1 });
+  assert.deepEqual(readState(directory), {
+    applied: "1234 Footer fix",
+    firstPrompt: "WEB-1234 Fix the footer",
+    firstPromptOrigin: { cwd: join(directory, PROJECT), projectDirectory: null },
+    sequence: 1,
+  });
 }));
 
 test("wraps the prompt in tags so the model titles it instead of answering it", withSandbox((directory) => {
@@ -141,7 +152,7 @@ test("wraps the prompt in tags so the model titles it instead of answering it", 
 }));
 
 function activateTab(directory, filename, contents) {
-  const project = join(directory, "project");
+  const project = join(directory, PROJECT);
   const file = join(project, filename);
   writeFileSync(file, contents);
   writeFileSync(join(directory, "tabs", "window.json"), JSON.stringify({ workspaceRoot: project, active: file, tabs: [file] }));
@@ -319,7 +330,7 @@ test("locks the lookup down to read-only ticket tools", withSandbox((directory) 
 
 test("gives the lookup only the approved Atlassian MCP servers", withSandbox((directory) => {
   writeFileSync(
-    join(directory, "project", ".mcp.json"),
+    join(directory, PROJECT, ".mcp.json"),
     JSON.stringify({
       mcpServers: {
         atlassian: { type: "http", url: "https://mcp.atlassian.com/v1/mcp/authv2" },
@@ -330,15 +341,69 @@ test("gives the lookup only the approved Atlassian MCP servers", withSandbox((di
       },
     })
   );
-  mkdirSync(join(directory, "project", ".claude"));
+  mkdirSync(join(directory, PROJECT, ".claude"));
   writeFileSync(
-    join(directory, "project", ".claude", "settings.local.json"),
+    join(directory, PROJECT, ".claude", "settings.local.json"),
     JSON.stringify({ enabledMcpjsonServers: ["atlassian", "local", "lookalike", "local-wp"] })
   );
 
   const [lookup] = refresh(directory, { prompt: "Start on 3493" });
   const config = JSON.parse(lookup.args[lookup.args.indexOf("--mcp-config") + 1]);
   assert.deepEqual(config, { mcpServers: { atlassian: { type: "http", url: "https://mcp.atlassian.com/v1/mcp/authv2" } } });
+}));
+
+function assertNoLookup(made) {
+  assert.equal(made.length, 1);
+  assert.ok(made[0].args.includes("--safe-mode"));
+}
+
+test("skips the lookup outside the allowed folders", withSandbox((directory) => {
+  assertNoLookup(refresh(directory, { prompt: "Start on 3493", cwd: join(directory, "other") }));
+  assert.equal(readState(directory, ".refresh").ticketLookedUp, true);
+}));
+
+test("skips the lookup when the session started outside the allowed folders", withSandbox((directory) => {
+  const firstPromptOrigin = { cwd: join(directory, PROJECT), projectDirectory: join(directory, "other") };
+  assertNoLookup(refresh(directory, { prompt: "Start on 3493", firstPromptOrigin }));
+}));
+
+test("skips the lookup when the first prompt was typed outside the allowed folders", withSandbox((directory) => {
+  const firstPromptOrigin = { cwd: join(directory, "other"), projectDirectory: join(directory, PROJECT) };
+  assertNoLookup(refresh(directory, { prompt: "Start on 3493", firstPromptOrigin }));
+}));
+
+test("skips the lookup for state that doesn't record where the first prompt came from", withSandbox((directory) => {
+  assertNoLookup(refresh(directory, { prompt: "Start on 3493", firstPromptOrigin: undefined }));
+}));
+
+test("skips the lookup when the folder the session started in wasn't recorded", withSandbox((directory) => {
+  assertNoLookup(refresh(directory, { prompt: "Start on 3493", firstPromptOrigin: { cwd: join(directory, PROJECT), projectDirectory: null } }));
+}));
+
+test("records where the first prompt came from", withSandbox((directory) => {
+  prompt(directory, { prompt: "Start on 3493" }, { env: { CLAUDE_PROJECT_DIR: join(directory, "other") } });
+  assert.deepEqual(readState(directory).firstPromptOrigin, {
+    cwd: join(directory, PROJECT),
+    projectDirectory: join(directory, "other"),
+  });
+}));
+
+test("leaves an active file outside the allowed folders out of the lookup", withSandbox((directory) => {
+  activateTab(directory, join("..", "..", "..", "other", "confidential-notes.md"), "# Notes");
+  const [lookup] = refresh(directory, { prompt: "Start on this doc" });
+  assert.doesNotMatch(lookup.stdin, /confidential-notes/);
+}));
+
+test("skips the lookup in a link that leads outside the allowed folders", withSandbox((directory) => {
+  const link = join(directory, PROJECT, "link");
+  symlinkSync(join(directory, "other"), link);
+  assertNoLookup(refresh(directory, { prompt: "Start on 3493", cwd: link }));
+}));
+
+test("skips the lookup in a folder that only shares the allowed folder's prefix", withSandbox((directory) => {
+  const lookalike = join(directory, "local-sites", "10up-other");
+  mkdirSync(lookalike);
+  assertNoLookup(refresh(directory, { prompt: "Start on 3493", cwd: lookalike }));
 }));
 
 test("retries a lookup that failed", withSandbox((directory) => {

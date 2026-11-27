@@ -6,9 +6,10 @@
  *
  * The first prompt gets a title right away, from the prompt and the active VS Code tab. Every
  * prompt then starts a detached refresh, which looks the ticket up in Jira or Teamwork and rewrites
- * the title from the whole session. The hook applies that title on the next prompt, because Claude
- * Code only reads `sessionTitle` from a hook's own output, and waiting for the refresh would add
- * seconds of lag to every prompt.
+ * the title from the whole session. The lookup only runs in `TICKET_LOOKUP_DIRECTORIES`, so
+ * confidential prompts elsewhere never reach a ticket system. The hook applies that title on the
+ * next prompt, because Claude Code only reads `sessionTitle` from a hook's own output, and waiting
+ * for the refresh would add seconds of lag to every prompt.
  */
 
 const fs = require('fs');
@@ -44,6 +45,10 @@ const TICKET_LOOKUP_TOOLS = [
   'mcp__claude_ai_Atlassian_MCP__getAccessibleAtlassianResources',
   'mcp__claude_ai_Teamwork__twprojects-get_task',
 ];
+
+// The lookup sends the first prompt to Teamwork or Jira, so it only runs for sessions started and
+// working inside these folders. Anywhere else, like a project with confidential work, gets none.
+const TICKET_LOOKUP_DIRECTORIES = [path.join(os.homedir(), 'local-sites', '10up')];
 
 // The lookup marks its answer, so a reply explaining a failure, like a server that isn't signed in,
 // can't be mistaken for a ticket title just because it starts with a number like `401`.
@@ -321,9 +326,34 @@ function currentBranch(cwd) {
   }
 }
 
+// Symlinks are resolved, so a link inside an allowed folder can't stand in for a folder outside it.
+// A folder that can't be resolved isn't allowed.
+function isInLookupDirectory(directory) {
+  try {
+    const resolved = fs.realpathSync(directory);
+    return TICKET_LOOKUP_DIRECTORIES.some((allowedDirectory) => {
+      const relative = path.relative(fs.realpathSync(allowedDirectory), resolved);
+      return relative === '' || (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative));
+    });
+  } catch (error) {
+    return false;
+  }
+}
+
 // Throws when the lookup fails, so the caller can try again on the next prompt, and returns null
-// when there's no ticket to find.
-function lookUpTicket(prompt, activeFile, cwd) {
+// when there's no ticket to find. The folders the first prompt was typed in are recorded with it,
+// so a session that moves, or a fork that inherits the prompt, can't carry it into an allowed
+// folder. State without them fails closed.
+function lookUpTicket(prompt, activeFile, cwd, origin) {
+  const directories = [cwd, origin && origin.cwd, origin && origin.projectDirectory];
+  if (!directories.every((directory) => typeof directory === 'string' && isInLookupDirectory(directory))) {
+    return null;
+  }
+  // An editor window can show a file from outside its own workspace.
+  if (activeFile && !isInLookupDirectory(activeFile.path)) {
+    activeFile = null;
+  }
+
   const args = [
     '-p',
     '--model', 'sonnet',
@@ -396,7 +426,7 @@ function refresh(job) {
   let ticketLookedUp = Boolean(previous.ticketLookedUp);
   if (!ticketLookedUp) {
     try {
-      ticket = lookUpTicket(job.firstPrompt, activeFile, job.cwd);
+      ticket = lookUpTicket(job.firstPrompt, activeFile, job.cwd, job.firstPromptOrigin);
       ticketLookedUp = true;
     } catch (error) {
       // A timeout or a server that isn't signed in yet leaves the lookup for the next prompt.
@@ -511,7 +541,9 @@ function handlePrompt(data) {
     } catch (error) {
       // Leave Claude Code's own title in place, and let the refresh try again.
     }
-    nextState = { applied: title, firstPrompt: prompt, sequence: 1 };
+    // `CLAUDE_PROJECT_DIR` is the folder the session started in, which `cd` doesn't change.
+    const firstPromptOrigin = { cwd, projectDirectory: process.env.CLAUDE_PROJECT_DIR || null };
+    nextState = { applied: title, firstPrompt: prompt, firstPromptOrigin, sequence: 1 };
   } else {
     const refreshed = readJson(statePath(sessionId, '.refresh'));
     if (refreshed && refreshed.title && refreshed.title !== state.applied) {
@@ -526,6 +558,7 @@ function handlePrompt(data) {
     sequence: nextState.sequence,
     prompt,
     firstPrompt: nextState.firstPrompt,
+    firstPromptOrigin: nextState.firstPromptOrigin,
     currentTitle: nextState.applied,
     transcriptPath: data.transcript_path,
     cwd,
