@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# Resumes the Claude Code sessions that were running in iTerm before the last reboot, using the
-# snapshots that `claude-session-snapshot.py` saves. Run it from iTerm's Scripts menu after iTerm
-# has reopened its windows.
+# Resumes the Claude Code sessions that were running in iTerm before it last quit, like during a
+# reboot or a force quit, using the snapshots that `claude-session-snapshot.py` saves. Run it from
+# iTerm's Scripts menu after iTerm has reopened its windows.
 
 import asyncio
 import datetime
@@ -43,14 +43,46 @@ RESUME_DELAY_SECONDS = 3
 
 def log(message):
     with open(LOG, "a") as file:
-        file.write(message + "\n")
+        file.write("%s\n%s\n\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message))
 
 
-def boot_time():
-    output = subprocess.run(
-        ["sysctl", "-n", "kern.boottime"], capture_output=True, text=True
-    ).stdout
-    return int(re.search(r"sec = (\d+)", output).group(1))
+def notify(message):
+    # An app-modal `iterm2.Alert` can open without being drawn on any screen, and then it disables
+    # most of iTerm's menus until iTerm is force quit. A sheet alert on a window also blocks until
+    # it's clicked, so a notification is used instead. The message is passed as an argument rather
+    # than written into the AppleScript, so a session name can't inject code.
+    subprocess.run(
+        [
+            "osascript",
+            "-e", "on run argv",
+            "-e", 'display notification (item 1 of argv) with title "Claude session restore"',
+            "-e", "end run",
+            message,
+        ]
+    )
+
+
+def iterm_launch_time():
+    """Returns when the iTerm process running this script started, as a Unix time.
+
+    Sessions only die when iTerm quits, so the snapshots from before its launch hold the sessions
+    to resume, whether iTerm quit for a reboot or a force quit.
+    """
+    pid = os.getppid()
+    while pid > 1:
+        output = subprocess.run(
+            ["ps", "-o", "ppid=,lstart=,comm=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "LC_ALL": "C"},
+        ).stdout
+        parts = output.split(None, 6)
+        if len(parts) != 7:
+            break
+        if os.path.basename(parts[6].strip()) == "iTerm2":
+            return time.mktime(time.strptime(" ".join(parts[1:6]), "%a %b %d %H:%M:%S %Y"))
+        pid = int(parts[0])
+    raise RuntimeError("couldn't find the iTerm process that launched this script")
 
 
 def running_sessions():
@@ -331,9 +363,16 @@ async def find_pane(app, window_frames, saved_window, tab_index, pane_index, pan
 async def restore(connection):
     app = await iterm2.async_get_app(connection)
 
-    snapshots = load_snapshots_before(boot_time())
+    # iTerm can relaunch more than once before a restore, like for an update, and the runs in
+    # between save snapshots without any Claude sessions, so those are skipped.
+    snapshots = [
+        snapshot
+        for snapshot in load_snapshots_before(iterm_launch_time())
+        if any(claude_panes(snapshot))
+    ]
     if not snapshots:
-        return "There's no snapshot from before the last reboot."
+        message = "There's no snapshot with a Claude session from before iTerm launched."
+        return message, message
 
     last_saved = snapshots[-1]["saved"]
     recent = [
@@ -446,17 +485,21 @@ async def restore(connection):
         )
     if skipped:
         summary += "\n\nSkipped: " + "; ".join(skipped.values())
-    return summary
+
+    headline = "Resumed %d, skipped %d." % (len(resumed), len(skipped))
+    if lost_worktrees:
+        headline += " Worktrees to check for uncommitted work: %d." % len(lost_worktrees)
+    return summary, headline
 
 
 async def main(connection):
     os.makedirs(SNAPSHOT_DIR, exist_ok=True)
     try:
-        summary = await restore(connection)
+        summary, headline = await restore(connection)
     except Exception as error:
-        summary = "Restore failed: %r" % error
+        summary = headline = "Restore failed: %r" % error
+    notify("%s Details are in %s." % (headline, LOG.replace(os.path.expanduser("~"), "~")))
     log(summary)
-    await iterm2.Alert("Claude session restore", summary).async_run(connection)
 
 
 iterm2.run_until_complete(main)

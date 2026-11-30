@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Saves every iTerm window's tabs, splits, sizes, and the Claude Code session running in each pane,
-# so the sessions can be resumed after a reboot kills them. Runs from iTerm's AutoLaunch folder.
+# so the sessions can be resumed after iTerm quits, like during a reboot or a force quit. Runs from
+# iTerm's AutoLaunch folder.
 
 import asyncio
 import glob
@@ -19,16 +20,28 @@ INTERVAL_SECONDS = 60
 # are kept whenever the set of sessions changes.
 HISTORY_LIMIT = 20
 
-# `claude-session-restore.py` reads the snapshots from this long before the last boot, so those are
-# never pruned, however many changes come after the reboot.
+# `claude-session-restore.py` reads the snapshots from this long before iTerm launched, so those
+# are never pruned, however many changes come after the launch.
 SHUTDOWN_WINDOW_SECONDS = 180
 
 
-def boot_time():
-    output = subprocess.run(
-        ["sysctl", "-n", "kern.boottime"], capture_output=True, text=True
-    ).stdout
-    return int(re.search(r"sec = (\d+)", output).group(1))
+def iterm_launch_time():
+    """Returns when the iTerm process running this script started, as a Unix time."""
+    pid = os.getppid()
+    while pid > 1:
+        output = subprocess.run(
+            ["ps", "-o", "ppid=,lstart=,comm=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "LC_ALL": "C"},
+        ).stdout
+        parts = output.split(None, 6)
+        if len(parts) != 7:
+            break
+        if os.path.basename(parts[6].strip()) == "iTerm2":
+            return time.mktime(time.strptime(" ".join(parts[1:6]), "%a %b %d %H:%M:%S %Y"))
+        pid = int(parts[0])
+    raise RuntimeError("couldn't find the iTerm process that launched this script")
 
 
 def claude_sessions_by_tty():
@@ -112,26 +125,44 @@ def claude_ids(windows):
     )
 
 
-def prune_history():
+def has_claude_session(path):
+    try:
+        with open(path) as file:
+            return bool(claude_ids(json.load(file)["windows"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def prune_history(launch):
+    # Without the launch time, the snapshots the restore needs can't be told apart, so none are
+    # pruned.
+    if launch is None:
+        return
+
     saved_times = {}
     for path in glob.glob(os.path.join(SNAPSHOT_DIR, "history-*.json")):
         match = re.search(r"history-(\d+)\.json$", path)
         if match:
             saved_times[path] = int(match.group(1))
 
-    boot = boot_time()
-    before_boot = [saved for saved in saved_times.values() if saved < boot]
-    protected_after = max(before_boot) - SHUTDOWN_WINDOW_SECONDS if before_boot else None
+    # The restore skips snapshots without a Claude session, like the ones from an iTerm run that
+    # relaunched for an update, so the window it reads ends at the newest one that has a session.
+    restore_points = [
+        saved
+        for path, saved in saved_times.items()
+        if saved < launch and has_claude_session(path)
+    ]
+    newest = max(restore_points) if restore_points else None
 
     history = sorted(saved_times, key=saved_times.get)
     for old in history[:-HISTORY_LIMIT]:
         saved = saved_times[old]
-        if protected_after is not None and protected_after <= saved < boot:
+        if newest is not None and newest - SHUTDOWN_WINDOW_SECONDS <= saved <= newest:
             continue
         os.remove(old)
 
 
-def save(windows):
+def save(windows, launch):
     os.makedirs(SNAPSHOT_DIR, exist_ok=True)
     latest = os.path.join(SNAPSHOT_DIR, "latest.json")
 
@@ -146,7 +177,7 @@ def save(windows):
     if previous and previous_ids != claude_ids(windows):
         archived = os.path.join(SNAPSHOT_DIR, "history-%d.json" % previous_saved)
         os.replace(latest, archived)
-        prune_history()
+        prune_history(launch)
 
     temporary = latest + ".tmp"
     with open(temporary, "w") as file:
@@ -156,9 +187,14 @@ def save(windows):
 
 async def main(connection):
     app = await iterm2.async_get_app(connection)
+    try:
+        launch = iterm_launch_time()
+    except Exception as error:
+        launch = None
+        print("claude-session-snapshot: %r" % error)
     while True:
         try:
-            save(await collect(app))
+            save(await collect(app), launch)
         except Exception as error:
             print("claude-session-snapshot: %r" % error)
         await asyncio.sleep(INTERVAL_SECONDS)
