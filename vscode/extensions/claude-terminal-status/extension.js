@@ -25,6 +25,16 @@ const STATUS_COLORS = {
 // and go.
 const BASE_PRIORITY = 10000;
 
+// VS Code keeps the first priority it sees for an item's ID until the window reloads, even after
+// the item is disposed. So every ID needs a fixed priority. The dots get fractions between the
+// two arrows, so any number of them fits without leaving room for another extension's items.
+const LEFT_BUTTON_PRIORITY = BASE_PRIORITY;
+const RIGHT_BUTTON_PRIORITY = BASE_PRIORITY - 1;
+
+function dotPriority(index) {
+  return BASE_PRIORITY - (index + 1) / (index + 2);
+}
+
 // The order is a list of session IDs, saved per workspace so it survives a reload. Sessions
 // that haven't been seen in a while are forgotten, so the list doesn't grow forever.
 const ORDER_KEY = 'claudeTerminalStatus.order';
@@ -310,7 +320,6 @@ function createButton(id, text, tooltip, priority) {
 function render() {
   items.forEach((item) => item.dispose());
   items = [];
-  let priority = BASE_PRIORITY;
 
   const dotsBySessionId = new Map();
   for (const dot of dots) {
@@ -322,18 +331,29 @@ function render() {
   // which is narrower than a separate spacer item with its own margins and padding.
   const showButtons = dots.length > 0;
   if (showButtons) {
-    items.push(createButton('moveLeft', '$(arrow-left) ', 'Move this session left', priority--));
+    items.push(createButton(
+      'moveLeft',
+      '$(arrow-left) ',
+      'Move this session left',
+      LEFT_BUTTON_PRIORITY
+    ));
   }
 
   let dotIndex = 0;
   for (const sessionId of arrange()) {
     for (const dot of dotsBySessionId.get(sessionId) || []) {
-      items.push(createDotItem(dot, dotIndex++, priority--));
+      items.push(createDotItem(dot, dotIndex, dotPriority(dotIndex)));
+      dotIndex++;
     }
   }
 
   if (showButtons) {
-    items.push(createButton('moveRight', ' $(arrow-right)', 'Move this session right', priority--));
+    items.push(createButton(
+      'moveRight',
+      ' $(arrow-right)',
+      'Move this session right',
+      RIGHT_BUTTON_PRIORITY
+    ));
   }
 
   items.forEach((item) => item.show());
