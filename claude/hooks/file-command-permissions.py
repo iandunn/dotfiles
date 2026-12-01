@@ -1583,6 +1583,52 @@ def git_rev_parse(cwd, flag):
     return result.stdout.strip()
 
 
+def repository_outside_dot_git_reason(git_cwd):
+    """Why git might run a program from a repository Claude could have written, or None.
+
+    A folder holding `HEAD`, `config`, `objects/`, and `refs/` is a bare repository, and git run
+    there reads `config`, so a `diff.external` or `remote.<name>.uploadpack` in it runs a program
+    even for a subcommand this hook calls read-only. The Write tool and `mkdir` can make one
+    anywhere, while the sandbox and the Read/Edit deny rules keep both out of a `.git` folder. So
+    a repository whose common git dir has no `.git` folder in its path asks. A linked worktree's
+    common dir is its main repository's `.git`, and a submodule's is under `.git/modules/`.
+
+    The sandbox only blocks creating `.git` inside the project, though, so a sandboxed command can
+    build a real `.git` repository in one of the other folders it may write to. A common dir
+    under one of those asks too. The output keeps any trailing space, because stripping it would
+    turn a folder named `.git ` into `.git`. None of this holds against a command run outside the
+    sandbox, which can make a `.git` folder anywhere.
+    """
+    try:
+        result = subprocess.run(
+            ['git', '-C', git_cwd, 'rev-parse', '--git-common-dir'],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    common_dir = result.stdout.removesuffix('\n')
+    if result.returncode != 0 or not common_dir:
+        return None
+    path = os.path.realpath(os.path.join(git_cwd, common_dir))
+    if '.git' not in path.split(os.sep):
+        return (f'git would read its config from `{path}`, which is outside any `.git` folder, so '
+                'it could run a program named there')
+    for root in sandbox_writable_roots():
+        if path == root or path.startswith(root + os.sep):
+            return (f'git would read its config from `{path}`, where a sandboxed command can '
+                    'write one, so it could run a program named there')
+    return None
+
+
+def sandbox_writable_roots():
+    """The folders outside the project where a sandboxed command can write, fully resolved."""
+    home = os.path.expanduser('~')
+    return temp_roots() + [
+        os.path.realpath(os.path.join(home, path))
+        for path in ('.npm/_logs', '.claude/debug', '.claude/tmp')
+    ]
+
+
 def is_linked_worktree(cwd):
     git_dir = git_rev_parse(cwd, '--git-dir')
     common_dir = git_rev_parse(cwd, '--git-common-dir')
@@ -2080,6 +2126,9 @@ def decide_tokens(tokens, command, command_line, cwd):
     if git_cwd is None:
         return 'ask', (f'the `-C` directory expands after this hook reads it, so the directory '
                        f'git {subcommand} runs in cannot be checked; confirm it')
+    planted_reason = repository_outside_dot_git_reason(git_cwd)
+    if planted_reason:
+        return 'ask', f'{planted_reason}; confirm it'
 
     if is_worktree_remove(tokens, subcommand_index):
         if has_force_flag(tokens[subcommand_index + 2:]):

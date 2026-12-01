@@ -116,6 +116,16 @@ class CpTest(unittest.TestCase):
         self.assertIsNone(decision(out))
 
 
+def fixture_temp_dir(prefix):
+    """A temp directory for repository fixtures, outside the folders a sandboxed command can write.
+
+    The hook asks about any repository under those folders, because a sandboxed command can plant
+    a `.git` there, so a fixture repository under the OS temp directory would ask for every
+    command. `/var/tmp` is outside them, and outside any repository, which some fixtures rely on.
+    """
+    return tempfile.mkdtemp(prefix=prefix, dir='/var/tmp')
+
+
 def git(cwd, *args):
     subprocess.run(
         ['git', '-c', 'commit.gpgsign=false', *args],
@@ -128,7 +138,7 @@ class LinkedWorktreeTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.mkdtemp(prefix='worktree-hook-test-')
+        cls.temp = fixture_temp_dir('worktree-hook-test-')
         cls.main_tree = os.path.join(cls.temp, 'repo')
         cls.worktree = os.path.join(cls.main_tree, '.claude', 'worktrees', 'feature')
         cls.rogue_worktree = os.path.join(cls.temp, 'rogue')
@@ -709,7 +719,7 @@ class BranchDeleteTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.mkdtemp(prefix='branch-delete-test-')
+        cls.temp = fixture_temp_dir('branch-delete-test-')
         cls.repo = os.path.join(cls.temp, 'repo')
         os.makedirs(cls.repo)
         git(cls.repo, 'init', '-b', 'main')
@@ -1223,7 +1233,7 @@ class GitBranchSwitchTest(DecisionTest):
 
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.mkdtemp(prefix='branch-switch-test-')
+        cls.temp = fixture_temp_dir('branch-switch-test-')
         cls.repo = os.path.join(cls.temp, 'repo')
         os.makedirs(cls.repo)
         git(cls.repo, 'init', '-b', 'main')
@@ -1617,7 +1627,7 @@ class WorktreeSymlinkTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.temp = os.path.realpath(tempfile.mkdtemp(prefix='worktree-symlink-test-'))
+        cls.temp = os.path.realpath(fixture_temp_dir('worktree-symlink-test-'))
         cls.main_tree = os.path.join(cls.temp, 'repo')
         cls.worktree = os.path.join(cls.main_tree, '.claude', 'worktrees', 'feature')
         cls.rogue_worktree = os.path.join(cls.temp, 'rogue')
@@ -1706,7 +1716,7 @@ class GitDiffNoIndexTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.temp = os.path.realpath(tempfile.mkdtemp())
+        cls.temp = os.path.realpath(fixture_temp_dir('no-index-test-'))
         cls.repo = os.path.join(cls.temp, 'repo')
         cls.other_repo = os.path.join(cls.temp, 'other')
         for repo in (cls.repo, cls.other_repo):
@@ -1874,6 +1884,47 @@ class GitDiffNoIndexTest(unittest.TestCase):
     def test_dash_c_to_another_repository_asks(self):
         """A `-C` moves git, but not the tree the session's Read tool is scoped to."""
         self.assertDecision(ASK, f'git -C {self.other_repo} diff --no-index a.md /dev/null')
+
+    def test_planted_bare_repository_asks(self):
+        """A bare repository's `config` can name a program git runs, so it asks wherever it is."""
+        bare = os.path.join(self.repo, 'planted')
+        os.makedirs(os.path.join(bare, 'objects'))
+        os.makedirs(os.path.join(bare, 'refs'))
+        Path(bare, 'HEAD').write_text('ref: refs/heads/main\n')
+        Path(bare, 'config').write_text('[diff]\n\texternal = sh /dev/null\n')
+        try:
+            reason = 'outside any `.git` folder'
+            self.assertDecision(ASK, 'git -C planted diff --no-index ../a.md ../b.md',
+                                reason=reason)
+            self.assertDecision(ASK, 'git -C planted log', reason=reason)
+            self.assertDecision(ASK, 'git diff --no-index ../a.md ../b.md', cwd=bare,
+                                reason=reason)
+            self.assertDecision(ALLOW, 'git -C sub diff --no-index c.md ../a.md')
+        finally:
+            shutil.rmtree(bare)
+
+    def test_planted_dot_git_name_lookalike_asks(self):
+        """A trailing space must survive, or `.git ` would pass as a real `.git` folder."""
+        lookalike = os.path.join(self.repo, 'spaced', '.git ')
+        os.makedirs(os.path.join(lookalike, 'objects'))
+        os.makedirs(os.path.join(lookalike, 'refs'))
+        Path(lookalike, 'HEAD').write_text('ref: refs/heads/main\n')
+        Path(lookalike, 'config').write_text('[core]\n\trepositoryformatversion = 0\n')
+        try:
+            self.assertDecision(ASK, "git -C 'spaced/.git ' log",
+                                reason='outside any `.git` folder')
+        finally:
+            shutil.rmtree(os.path.join(self.repo, 'spaced'))
+
+    def test_repository_where_a_sandboxed_command_can_write_asks(self):
+        """The sandbox only stops `.git` inside the project, not under the OS temp directory."""
+        temp_repo = tempfile.mkdtemp(prefix='planted-temp-repo-')
+        try:
+            git(temp_repo, 'init', '-q')
+            self.assertDecision(ASK, f'git -C {temp_repo} log',
+                                reason='where a sandboxed command can write')
+        finally:
+            shutil.rmtree(temp_repo)
 
     def test_dash_c_that_the_shell_expands_asks(self):
         """A `~` directory in the cwd must not stand in for the home directory bash goes to."""
