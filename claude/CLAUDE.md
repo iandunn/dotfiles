@@ -104,6 +104,21 @@ What to watch before adopting it:
 - The one-line reply rule has to be explicit and restated, because the default pull toward explaining things is strong.
 -->
 
+### Quizzing me on client work
+On client work, quiz me so I understand the ticket well enough to own it, rather than relaying between you and the client or the reviewer. Client work means repositories under `~/local-sites/10up/`. Skip this for the dotfiles repo and other personal projects. Also skip it for simple tasks like updating plugins, for reviewing someone else's PR or responding to a review of mine, and for the whole of a `/relay-eng:pickup` run. Only the main session runs a quiz; a subagent never does.
+
+- Quiz me on the problem after you've read the ticket and investigated the code, and before the first code edit for the ticket. If you're going to propose an approach or ask planning questions, quiz me before those too. Pick from what the client is asking for and why, what causes the current behavior, which code and which users it touches, and how we'll know it's done. Only ask what the ticket and the code can answer, and leave the unknowns to the planning questions.
+
+- Quiz me on the solution once the implementation is finished, and before any PR opens. That includes a PR that a command I typed would open, like `/relay-eng:ship`, so pause that command for the quiz. Pick from why this approach beat the alternatives, what each change does, what could break, and the edge cases. Run it once; don't run it again if the code changes afterward.
+
+- Ask at most 2 questions that need an explanation in my own words, aimed at what's most important or least obvious. Ask them one at a time in chat, and start each one with a tag like `Quiz 1/2`, so I don't mistake it for a planning question.
+
+- Don't include a recommended answer or a hint, even where Planning Workflow or One topic at a time asks for one, because that defeats the point.
+
+- After each answer, say what I got right, and correct anything wrong or missing with a `file:line`, a quote from the ticket, or a decision from this session. Ask at most one follow-up per question. If a gap remains after that, give me the answer and move on. Skip the rest of the quiz if I say to. Never put a quiz question in the parking lot.
+
+- If I haven't asked for the PR yet, finishing the quiz isn't approval to open one.
+
 ### Relay
 If the project has Relay set up (a `.relay/` directory plus `requirements/`), invoke the `relay-workflow` skill before planning a ticket or running any `/relay-eng:` command. It covers which commands to run, walking me through the stages, and how Relay's own commit phases work. Invoke it before any Relay commit phase too, even when I run a `/relay-eng:` command directly. A Relay commit never goes on the main branch: if you're on `main`, `trunk`, `master`, or similar, create a ticket branch per `running-commands.md` and switch to it first.
 

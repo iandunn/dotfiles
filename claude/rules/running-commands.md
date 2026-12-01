@@ -87,6 +87,7 @@ todo this may not be necessary now that using claude fullscreen TUI  -->
 	* If Relay is set up in this repo, then make sure the Relay process has been followed. If not then backfill the docs and commit them. Then run `relay-site pull`, resolve conflicts, commit, and run `relay-site publish`.
 	* Write QA steps and verify them, following `qa-steps.md`. Show me the draft along with the list of anything you couldn't verify.
 	* Never cite mocks, fixtures, or stubbed data as evidence in the PR description. Describe only verification against real endpoints or the running local site.
+	* On client work, run the solution quiz from `Quizzing me on client work` in the main `CLAUDE.md`, unless it already ran for this change.
 
 - After creating a PR:
 	* Once the list of steps you couldn't verify from `qa-steps.md` is empty and nothing else about the steps is left to do, add them to the bottom of the ticket description and tell me you did. Read the description right before editing it, and append to what's there. This bullet is my standing approval for that one edit, and it doesn't cover any other change to the ticket. It covers swapping in IDs and hosts from the QA environment's run, but if any other wording changed since the last draft I saw, show me the new draft and wait. If the list has anything in it, or the ticket already has QA steps, show me the list or a draft diff and wait for me instead.
