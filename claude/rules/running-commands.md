@@ -62,7 +62,7 @@ todo this may not be necessary now that using claude fullscreen TUI  -->
 
 - The problem that the commit is fixing and the solution that the commit implements should be in separate paragraphs.
 
-- If I ask you to open a PR, use `gh pr create -w` so that I can read and approve it in the browser before it's submitted.
+- If I ask you to open a PR, push the branch first, then use `gh pr create --web --head <branch>` so that I can read and approve it in the browser before it's submitted. `--head` stops gh from pushing or forking on its own, and the hook only auto-approves the command with both flags. For a GitLab MR, use `glab mr create --web --title <title> --description <description>`, without `--fill` or `--push`.
 
 - Before creating a commit:
 	* If Relay is set up in this repo, then run `relay-site pull` and reserve merge conflicts. Then commit only the relay changes.

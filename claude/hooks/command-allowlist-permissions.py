@@ -351,6 +351,7 @@ GH_READ_ALLOWED = {
         '-a', '-j', '-v', '--attempt', '--exit-status', '--job', '--log', '--log-failed',
         '--verbose',
     }),
+    'run watch': frozenset({'-i', '--compact', '--exit-status', '--interval'}),
     'search code': GH_SEARCH_FLAGS,
     'search commits': GH_SEARCH_FLAGS,
     'search issues': GH_SEARCH_FLAGS,
@@ -363,8 +364,7 @@ GH_READ_ALLOWED = {
 GLAB_PAGE_FLAGS = frozenset({'-F', '-p', '-P', '--output', '--page', '--per-page'})
 GLAB_READ_ALLOWED = {
     'auth status': frozenset({'--hostname'}),
-    # `ci status` is left out because it offers to retry or cancel the pipeline, and `ci get`'s
-    # `--with-variables` because it prints the pipeline's variables.
+    # `ci get`'s `--with-variables` is left out because it prints the pipeline's variables.
     'ci get': frozenset({
         '-b', '-d', '-F', '-p', '--branch', '--output', '--pipeline-id', '--with-job-details',
     }),
@@ -373,6 +373,12 @@ GLAB_READ_ALLOWED = {
         '--sha', '--sort', '--source', '--status', '--updated-after', '--updated-before',
         '--username', '--yaml-errors',
     }),
+    # `ci status` offers to retry the pipeline, and `ci view` to retry or cancel a job, but only
+    # through a terminal: `status` asks only when stdin is a TTY, and `view` can't start without
+    # `/dev/tty`. The Bash tool has neither, so both only read here.
+    'ci status': frozenset({'-b', '-c', '-l', '--branch', '--compact', '--live'}),
+    'ci trace': frozenset({'-b', '-p', '--branch', '--pipeline-id'}),
+    'ci view': frozenset({'-b', '-p', '--branch', '--pipelineid'}),
     'issue list': GLAB_PAGE_FLAGS | frozenset({
         '-a', '-A', '-c', '-C', '-e', '-g', '-i', '-l', '-m', '-O', '-t', '--all', '--assignee',
         '--author', '--closed', '--confidential', '--epic', '--group', '--in', '--issue-type',
@@ -395,21 +401,66 @@ GLAB_READ_ALLOWED = {
 }
 
 # `gh api` and `glab api` flags that take a value, and the ones that don't. `-F`/`--field` and
-# `--input` are left out because they can send a local file's contents, `--hostname` because it
-# can send the request to any host, and `--verbose` because it prints the request headers.
+# `--input` are left out because they can send a local file's contents, gh's `--hostname` because
+# it can send the request to any host, and `--verbose` because it prints the request headers.
+# glab's `--hostname` is checked against `GLAB_HOSTS` instead.
 GH_API_VALUE_FLAGS = frozenset({
     '-f', '-H', '-p', '-q', '-t', '-X', '--cache', '--header', '--jq', '--method', '--preview',
     '--raw-field', '--template',
 })
 GH_API_SWITCHES = frozenset({'-i', '--include', '--paginate', '--silent', '--slurp', '--help'})
 GLAB_API_VALUE_FLAGS = frozenset({
-    '-f', '-H', '-X', '--header', '--method', '--raw-field',
+    '-f', '-H', '-X', '--header', '--hostname', '--method', '--raw-field',
 })
 GLAB_API_SWITCHES = frozenset({'-h', '-i', '--help', '--include', '--paginate', '--silent'})
 
+# `gh pr create` passes only when it opens the browser and names its head branch. `--web` hands
+# the PR to the browser rather than creating it, and `--head` makes gh skip pushing and forking.
+# The other flags only fill in the form; `--body-file`, `--template`, and `--recover` are left out
+# because they read a local file into the URL. Each flag's arity is listed so a value like
+# `--title -w` can't be mistaken for the switch it spells.
+#
+# `glab mr create` passes only with `--web` plus both `--title` and `--description`, since without
+# both it goes interactive and can open `$EDITOR`. It has no flag that skips pushing, so the ones
+# that write before the browser opens are left out: `--fill` and `--push` push the branch,
+# `--create-source-branch` and `--related-issue` create one on GitLab, and `-R`/`-H` can add a
+# git remote.
+FORGE_WEB_CREATE = {
+    ('gh', 'pr create'): {
+        'switches': frozenset({'-f', '-w', '--fill', '--fill-first', '--fill-verbose', '--web'}),
+        'values': frozenset({
+            '-a', '-B', '-b', '-H', '-l', '-m', '-p', '-t', '--assignee', '--base', '--body',
+            '--head', '--label', '--milestone', '--project', '--title',
+        }),
+        'required': (frozenset({'-w', '--web'}), frozenset({'-H', '--head'})),
+        'repo_flag_allowed': True,
+        'reason': 'opens the browser without pushing or forking',
+    },
+    ('glab', 'mr create'): {
+        'switches': frozenset({
+            '-w', '--allow-collaboration', '--draft', '--no-editor', '--remove-source-branch',
+            '--signoff', '--squash-before-merge', '--web', '--wip',
+        }),
+        'values': frozenset({
+            '-a', '-b', '-d', '-l', '-m', '-s', '-t', '--assignee', '--description', '--label',
+            '--milestone', '--reviewer', '--source-branch', '--target-branch', '--title',
+        }),
+        'required': (
+            frozenset({'-w', '--web'}), frozenset({'-t', '--title'}),
+            frozenset({'-d', '--description'}),
+        ),
+        'repo_flag_allowed': False,
+        'reason': 'opens the browser without pushing or creating anything',
+    },
+}
+
+# GitLab hosts that glab already holds a token for, so naming one in `-R` or `--hostname` sends
+# the request only where that token belongs. Any other host prompts.
+GLAB_HOSTS = frozenset({'gitlab.com', 'gitlab.10up.com'})
+
 # A REST path, optionally with a query string and `{owner}`-style placeholders. A full URL or
 # anything else that might reach a host other than the forge's prompts.
-FORGE_API_ENDPOINT = re.compile(r'/?[\w.{}/?=&%,+~-]+')
+FORGE_API_ENDPOINT = re.compile(r'/?[\w.{}/?=&%,+~\[\]-]+')
 
 # glab's `:id`-style placeholders, which fill in the current project the way gh's `{owner}` does.
 FORGE_API_PLACEHOLDER = re.compile(r'(^|/):\w+(?=/|\?|$)')
@@ -1212,6 +1263,9 @@ def strip_repo_flags(name, tokens):
             kept.append(token)
             index += 1
             continue
+        host, _, rest = value.partition('/')
+        if name == 'glab' and host in GLAB_HOSTS:
+            value = rest
         if not FORGE_REPOSITORY[name].fullmatch(value):
             return None, f'"{value}" is not a plain repository path for {name} to read'
     return kept, None
@@ -1264,6 +1318,8 @@ def validate_forge_api(name, tokens, config):
             return ASK, f'"{name} api" only allows an Accept header'
         elif flag in ('-f', '--raw-field'):
             has_fields = True
+        elif flag == '--hostname' and value not in GLAB_HOSTS:
+            return ASK, f'"{value}" is not a GitLab host on GLAB_HOSTS'
 
     if method not in (None, 'GET'):
         return ASK, f'"{name} api" is only allowlisted for GET requests'
@@ -1280,6 +1336,41 @@ def validate_forge_api(name, tokens, config):
     return ALLOW, f'"{name} api" is a GET to a REST path'
 
 
+def validate_web_create(name, path, tokens, spec):
+    """Decide `gh pr create` or `glab mr create`, which pass only in the forms `FORGE_WEB_CREATE`
+    lists.
+
+    Every value flag consumes the next word, whatever it looks like, the way pflag does. A switch
+    has to be bare, since `--web=false` would leave the CLI to create it through the API.
+    """
+    seen = set()
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        flag, value = split_flag(token) if token.startswith('--') else (token, None)
+        if flag in spec['switches'] and value is None:
+            seen.add(flag)
+            continue
+        if flag in spec['values']:
+            if value is None:
+                if index >= len(tokens):
+                    return ASK, f'"{flag}" has no value'
+                value = tokens[index]
+                index += 1
+            if value in ('', '-'):
+                # Some glab commands read `-` as "open an editor", and gh as "read stdin".
+                return ASK, f'"{flag}" has an empty or "-" value'
+            seen.add(flag)
+            continue
+        return ASK, f'"{token}" is not a form "{name} {path}" is allowlisted with'
+    for alternatives in spec['required']:
+        if not seen & alternatives:
+            required = ', '.join(f'"{max(flags, key=len)}"' for flags in spec['required'])
+            return ASK, f'"{name} {path}" is only allowlisted with {required}'
+    return ALLOW, f'"{name} {path}" {spec["reason"]}'
+
+
 def decide_forge(name, tokens, config):
     """Decide a `gh` or `glab` invocation against its read-only subcommands and their flags."""
     if tokens in (['--version'], ['version']):
@@ -1287,9 +1378,15 @@ def decide_forge(name, tokens, config):
     if tokens[:1] == ['api']:
         return validate_forge_api(name, tokens[1:], config)
 
-    tokens, problem = strip_repo_flags(name, tokens)
+    kept, problem = strip_repo_flags(name, tokens)
     if problem:
         return ASK, problem
+    spec = FORGE_WEB_CREATE.get((name, ' '.join(kept[:2])))
+    if spec:
+        if len(kept) != len(tokens) and not spec['repo_flag_allowed']:
+            return ASK, f'"{name} {kept[0]} {kept[1]}" may add a git remote for another repository'
+        return validate_web_create(name, ' '.join(kept[:2]), kept[2:], spec)
+    tokens = kept
     path = matched_prefix(tokens, config['allowed'])
     if path is None:
         return ASK, f'{name} command is not allowlisted'

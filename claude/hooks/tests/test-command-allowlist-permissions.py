@@ -518,7 +518,7 @@ class ForgeReadTest(DecisionTest):
         for command in ('gh pr merge 12', 'gh pr create --fill', 'gh release create v1',
                         'gh workflow run build.yml', 'gh pr checkout 12', 'gh repo clone a/b',
                         'gh run download 99', 'glab mr merge 3', 'glab mr approve 3',
-                        'glab mr create', 'glab ci status', 'gh', 'gh some-extension'):
+                        'glab mr create', 'gh', 'gh some-extension'):
             with self.subTest(command=command):
                 self.assertAsks(command)
 
@@ -553,6 +553,75 @@ class ForgeReadTest(DecisionTest):
                 self.assertAsks(command)
         self.assertAllows('gh repo view a/b')
         self.assertAllows('glab repo view group/sub/repo')
+
+    def test_progress_readers_allowed(self):
+        """Watching a run or tracing a job only reads its progress until it finishes."""
+        for command in ('gh run watch 42 --exit-status --interval 60', 'gh run watch 42 --compact',
+                        'glab ci trace 1588282', 'glab ci trace lint -b main -p 7'):
+            with self.subTest(command=command):
+                self.assertAllows(command)
+        self.assertAllows('glab ci status --branch st --live')
+        self.assertAllows('glab ci view -b main')
+        self.assertAsks('glab ci view -b main --web')
+
+    def test_pr_create_needs_web_and_head(self):
+        """`--web` leaves creation to the browser, and `--head` stops gh pushing or forking."""
+        for command in ('gh pr create --web --head fix/x',
+                        "gh pr create -w -H fix/x --title 'Fix it' --body 'Details' -B main",
+                        'gh pr create -R a/b --web --head=fix/x --fill'):
+            with self.subTest(command=command):
+                self.assertAllows(command)
+        for command in ('gh pr create --web', 'gh pr create --head fix/x --fill',
+                        'gh pr create --web=false --head fix/x --title t --body b',
+                        'gh pr create --title -w --head fix/x --body b',
+                        'gh pr create --web --head fix/x --body-file secrets.txt',
+                        'gh pr create --web --head fix/x -T template.md',
+                        'gh pr create --web --head fix/x --recover f.json',
+                        'gh pr create --web --head fix/x --reviewer a',
+                        'gh pr create --web --head=', 'gh pr create -wf --head fix/x',
+                        'gh pr create --web -Hfix/x', 'gh pr create --web --head fix/x extra',
+                        'gh pr create --web --head fix/x -- --title t',
+                        'gh pr create --web --head', 'gh pr new --web --head fix/x',
+                        'gh pr create --web --head fix/x -R evil.example/a/b'):
+            with self.subTest(command=command):
+                self.assertAsks(command)
+
+    def test_mr_create_needs_web_title_and_description(self):
+        """Without both a title and a description, glab goes interactive and may open an editor."""
+        for command in ("glab mr create --web --title 'Fix it' --description 'Details'",
+                        "glab mr create -w -t 'Fix it' -d 'Details' -b main -s fix/x --draft",
+                        "glab mr create --web --title=T --description=D -l bug --reviewer a"):
+            with self.subTest(command=command):
+                self.assertAllows(command)
+        for command in ("glab mr create --web --title T",
+                        "glab mr create --web -t T -d -",
+                        "gh pr create --web --head fix/x --body -",
+                        "glab mr create --title T --description D",
+                        "glab mr create --web=false --title T --description D",
+                        "glab mr create --title -w --description D",
+                        "glab mr create --web --title T --description D --fill",
+                        "glab mr create --web --title T --description D --push",
+                        "glab mr create --web --title T --description D --create-source-branch",
+                        "glab mr create --web --title T --description D -i 12",
+                        "glab mr create --web --title T --description D -H other/repo",
+                        "glab mr create -R group/repo --web --title T --description D",
+                        "glab mr create --web --title T --description D --target-project 9",
+                        "glab mr create --web --title T --description D -y",
+                        "glab mr new --web --title T --description D"):
+            with self.subTest(command=command):
+                self.assertAsks(command)
+
+    def test_glab_repo_may_name_a_known_host(self):
+        """glab holds a token for these hosts, so naming one doesn't send it anywhere new."""
+        self.assertAllows('glab mr view 1955 -R gitlab.10up.com/group/repo')
+        self.assertAllows('glab mr list --repo=gitlab.com/group/sub/repo')
+        for command in ('glab mr view 1 -R evil.example/group/repo',
+                        'glab mr view 1 -R gitlab.10up.com.evil.example/group/repo',
+                        'glab mr view 1 -R gitlab.10up.com/a/b/c/d',
+                        'glab mr view 1 -R gitlab.10up.com/repo',
+                        'gh pr view 1 -R gitlab.com/a/b'):
+            with self.subTest(command=command):
+                self.assertAsks(command)
 
     def test_repo_view_flag_values_are_not_repositories(self):
         """A field list, jq expression, or branch after its flag isn't a repository operand."""
@@ -629,6 +698,19 @@ class ForgeApiTest(DecisionTest):
                         "gh api -H 'X-HTTP-Method-Override: DELETE' user"):
             with self.subTest(command=command):
                 self.assertAsks(command)
+
+    def test_glab_known_hostname_allowed(self):
+        self.assertAllows('glab api --hostname gitlab.10up.com projects/686/pipelines')
+        self.assertAllows('glab api --hostname=gitlab.com projects/1')
+        self.assertAsks('glab api --hostname gitlab.10up.com.evil.example projects/1')
+        self.assertAsks('gh api --hostname github.com user')
+
+    def test_array_query_parameters_allowed(self):
+        """`scope[]=failed` is literal once quoted; unquoted, bash would glob it."""
+        self.assertAllows(
+            'glab api "projects/686/pipelines/1/jobs?include_retried=true&scope[]=failed"'
+        )
+        self.assertAsks('glab api projects/686/pipelines/1/jobs?scope[]=failed')
 
     def test_graphql_asks(self):
         self.assertAsks("gh api graphql -f query='query { viewer { login } }'")
