@@ -14,6 +14,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).parent.parent / 'read-deny-permissions.py'
 ASK = 'ask'
+DENY = 'deny'
 
 
 class ReadDenyTest(unittest.TestCase):
@@ -71,6 +72,49 @@ class ReadDenyTest(unittest.TestCase):
 
     def assertSilent(self, command):
         self.assertIsNone(self.decide(command), f'should stay silent: {command}')
+
+    def assertDenies(self, command):
+        self.assertEqual(self.decide(command), DENY, f'should deny: {command}')
+
+    def test_ripgrep_regex_words_are_not_paths(self):
+        for command in ("command rg -n '\\$lead\\s*=' a.md", "rg -n -e 'auth\\.json' a.md",
+                        "rg -F 'auth.json' a.md", "rg -n -e foo -e '\\.kube/' a.md",
+                        "rg -n '.npmrc' sub", "rg -n -e'auth.json' a.md"):
+            with self.subTest(command=command):
+                self.assertSilent(command)
+        for command in ('rg auth.json auth.json', 'rg -F x withsecret/auth.json',
+                        "rg -e 'auth.json' -f auth.json a.md", 'rg --files auth.json'):
+            with self.subTest(command=command):
+                self.assertAsks(command)
+
+    def test_ripgrep_shapes_claude_can_rewrite_are_denied(self):
+        for command in ('rg --no-config foo', 'rg -n foo "$TMPDIR/x.md"', 'rg -g "$G" foo',
+                        'rg $OPTS foo', 'rg -n -o kiosk.{0,80} a.md', 'rg 6L[a-z] a.md',
+                        'rg -n s* a.md', 'rg -g *.md foo', 'rg -e s* a.md',
+                        'command rg -n "\\\\$[0-9]|stock" a.md', 'rg ""$X--no-config foo .',
+                        "rg ''--no-{config,config} foo .", "rg ''-{L,n} foo .",
+                        "rg -g '*.yml' foo ~/oth*"):
+            with self.subTest(command=command):
+                self.assertDenies(command)
+
+    def test_ripgrep_search_roots_given_as_globs_are_denied(self):
+        # Bash, `sh`, and Python each match these differently, so the hook doesn't expand them.
+        for command in ('rg -n foo s*', 'rg -n foo -- s* a.*', "rg FAKESECRET [''^n]*"):
+            with self.subTest(command=command):
+                self.assertDenies(command)
+        # Other checks ask on these before the rg check gets to them.
+        for command in ('rg FAKESECRET [\\!a]*', "sh -c \"rg -g '*.json' FAKESECRET .*\""):
+            with self.subTest(command=command):
+                self.assertIn(self.decide(command), (ASK, DENY))
+        self.assertIn(self.decide("cd ../project && rg -g '*.json' foo *", cwd=self.clean),
+                      (ASK, DENY))
+
+    def test_ripgrep_regex_words_are_checked_where_rg_may_not_be_rg(self):
+        for command in ('rg() { cat "$@"; }; rg withsecret/auth.json',
+                        'for f in auth.json; do cat "withsecret/$f"; done; '
+                        "bash -c $'rg \\x61uth.json sub'"):
+            with self.subTest(command=command):
+                self.assertAsks(command)
 
     def test_ordinary_reads_stay_silent(self):
         self.assertSilent('cat a.md')
@@ -150,8 +194,8 @@ class ReadDenyTest(unittest.TestCase):
     def test_ripgrep_that_could_reach_denied_files_asks(self):
         self.assertEqual(self.decide("rg --glob='.config/**' foo", cwd=self.home), ASK)
         for command in ("rg -g '*' foo", "rg --iglob .NPMRC foo ~",
-                        'rg -L foo', 'rg -iL foo', 'rg --follow foo', 'rg --no-config foo',
-                        'env -i rg foo', 'xargs rg foo', 'rg -g "$G" foo', 'rg $OPTS foo',
+                        'rg -L foo', 'rg -iL foo', 'rg --follow foo',
+                        'env -i rg foo', 'xargs rg foo',
                         'RIPGREP_CONFIG_PATH=/dev/null rg foo',
                         'echo RIPGREP_CONFIG_PATH'):
             with self.subTest(command=command):
@@ -198,13 +242,11 @@ class ReadDenyTest(unittest.TestCase):
         linked = os.path.join(self.temp, 'cfg')
         if not os.path.lexists(linked):
             os.symlink(os.path.join(self.home, '.config'), linked)
-        for command in ("rg ''--no-{config,config} foo .", "rg ''-{L,n} foo .",
-                        'rg ""$X--no-config foo .', "rg -g 'withsecret/*' foo",
+        for command in ("rg -g 'withsecret/*' foo",
                         "rg -g 'withsecret/**' foo", "rg -g 'p*/**' foo",
-                        "rg -g '*.yml' foo ~/oth*",
                         'rg -n token ~/.config/gh/..', 'rg -n token ~/.config/.',
                         'rg -n token ~/.config//', f'rg -n token {linked}',
-                        'command rg -n "\\\\$[0-9]|stock" a.md', 'rg --type-add x:*.md foo'):
+                        "rg --type-add 'x:*.md' foo"):
             with self.subTest(command=command):
                 self.assertAsks(command)
         for command in ("rg -g '.np?rc' foo", "rg --iglob .NPMRC foo"):

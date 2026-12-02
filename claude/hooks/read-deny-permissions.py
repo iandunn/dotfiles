@@ -47,6 +47,7 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -211,6 +212,16 @@ EXTGLOB = re.compile(r'[?*+@!]\(')
 # before it asks, and how many links it checks.
 FD_SEARCH_BUDGET = 5
 FD_LINK_LIMIT = 2000
+
+
+class Rewrite(str):
+    """A reason to deny rather than ask, because Claude can rewrite the command in a shape this
+    hook can read, so a prompt would only interrupt the user."""
+
+
+# How to write an `rg` argument that bash would otherwise change before rg sees it.
+RIPGREP_REWRITE_HINT = ('Put a regex or glob in single quotes, and write each search root out in '
+                        'full, per `running-commands.md`')
 
 
 def emit(decision, reason):
@@ -589,6 +600,141 @@ def root_spelling_reason(path):
     return None
 
 
+def ripgrep_texts(command, cwd):
+    """Each `rg` argument as rg will receive it, with the word it came from, or a reason.
+
+    A word that expands at run time, including an unquoted glob like `plugins/dmv-*`, is denied
+    with a hint for rewriting it. Matching a glob the way bash would isn't reliable, since `sh`
+    and quoting inside brackets both change what it matches.
+    """
+    texts = []
+    for word in command.words[1:]:
+        text = ripgrep_word_text(word, cwd)
+        if text is None:
+            return Rewrite(f'`rg` gets `{word.raw}`, which bash expands at run time. '
+                           f'{RIPGREP_REWRITE_HINT}')
+        texts.append((text, word))
+    return texts
+
+
+def ripgrep_arguments(command, cwd):
+    """An `rg` command's positive globs, search roots, and regex words, or a reason it can't pass.
+
+    Any option not on the allowlists asks. The regex words are the `-e` values and the first
+    operand when there's no `-e`, `-f`, or `--files`; rg never opens them as files.
+    """
+    texts = ripgrep_texts(command, cwd)
+    if isinstance(texts, str):
+        return texts
+
+    positive_globs, operands, pattern_words, has_pattern_option = [], [], [], False
+    index, after_double_dash = 0, False
+    while index < len(texts):
+        value, word = texts[index]
+        index += 1
+        if after_double_dash or not value.startswith('-') or value == '-':
+            operands.append((value, word))
+            continue
+        if value == '--':
+            after_double_dash = True
+            continue
+        option_value, value_word = None, word
+        if value.startswith('--'):
+            name, has_value, attached = value.partition('=')
+            if name == '--no-config':
+                return Rewrite(
+                    '`rg --no-config` drops the config that keeps rg out of denied files. Leave it '
+                    'off: the config holds only those exclusions, and `command rg` already skips '
+                    "the alias's `--fixed-strings`")
+            if name in RIPGREP_FLAG_LONGS and not has_value:
+                # `--files` takes no pattern, so every operand is a search root.
+                has_pattern_option = has_pattern_option or name == '--files'
+                continue
+            if name not in RIPGREP_VALUE_LONGS:
+                return f'`rg {name}` is not an option this hook knows to be read-only'
+            if not has_value and index >= len(texts):
+                return f'`rg {name}` is missing its value'
+            if has_value:
+                option_value = attached
+            else:
+                option_value, value_word = texts[index]
+                index += 1
+            letter = RIPGREP_LONG_LETTERS.get(name)
+        else:
+            letter = None
+            for position, character in enumerate(value[1:], start=1):
+                if character in RIPGREP_VALUE_LETTERS:
+                    rest = value[position + 1:]
+                    if not rest and index >= len(texts):
+                        return f'`rg -{character}` is missing its value'
+                    if rest:
+                        option_value = rest
+                    else:
+                        option_value, value_word = texts[index]
+                        index += 1
+                    letter = character
+                    break
+                if character not in RIPGREP_FLAG_LETTERS:
+                    return f'`rg -{character}` is not an option this hook knows to be read-only'
+        if letter in ('e', 'f'):
+            has_pattern_option = True
+        if letter == 'e':
+            pattern_words.append(value_word)
+        if letter == 'g' and not option_value.startswith('!'):
+            parts = positive_glob_names(option_value)
+            if parts is None:
+                return (f'`rg` glob `{option_value}` has a wildcard in a folder name, an empty '
+                        'part, or syntax this hook reads differently from rg')
+            positive_globs.append((option_value, parts))
+
+    if not has_pattern_option and operands:
+        _pattern, word = operands.pop(0)
+        pattern_words.append(word)
+    return positive_globs, [value for value, _word in operands], pattern_words
+
+
+def defines_function(node):
+    """True when shfmt's syntax tree defines a shell function anywhere, like `rg() { cat "$@"; }`."""
+    if isinstance(node, dict):
+        return node.get('Type') == 'FuncDecl' or any(map(defines_function, node.values()))
+    if isinstance(node, list):
+        return any(map(defines_function, node))
+    return False
+
+
+def ripgrep_pattern_keys(parsed, tree, tree_word_list, cwd):
+    """The words that appear on this line only as an `rg` regex, which rg never opens as a file.
+
+    Words are matched by their text, so a word that also appears anywhere else on the line, like
+    `rg auth.json auth.json`, stays checked. An `rg` inside a `bash -c` string doesn't count, since
+    its words aren't in the outer syntax tree to compare against, and nothing counts on a line
+    that defines a function, which could be named `rg`.
+    """
+    def key(word):
+        return word.raw, word.value
+
+    if defines_function(tree):
+        return set()
+    patterns = Counter()
+    for command in parsed.commands:
+        if command.name != 'rg' or any(wrapper.endswith(' -c') for wrapper in command.wrappers):
+            continue
+        arguments = ripgrep_arguments(command, cwd)
+        if not isinstance(arguments, str):
+            patterns.update(key(word) for word in arguments[2])
+    if not patterns:
+        return set()
+    on_commands = Counter(
+        key(word) for command in parsed.commands for word in command_words(command)
+        if word is not None
+    )
+    in_tree = Counter(key(word) for word in tree_word_list if word is not None)
+    return {
+        pattern for pattern, count in patterns.items()
+        if on_commands[pattern] == count and in_tree[pattern] == count
+    }
+
+
 def ripgrep_reason(command, bases, globs, names, expanding_directories, deadline):
     """Why this `rg` command could read a denied file during a recursive search, or None.
 
@@ -620,64 +766,12 @@ def ripgrep_reason(command, bases, globs, names, expanding_directories, deadline
     if missing:
         return f'The rg config at `{config_path}` is missing `{missing[0]}`'
 
-    words = []
-    for word in command.words[1:]:
-        text = ripgrep_word_text(word, bases[0])
-        if text is None:
-            return (f'`rg` gets `{word.raw}`, which bash expands at run time. Put a regex in '
-                    'single quotes, per `running-commands.md`')
-        words.append(text)
-
-    # Sort the words into options, glob values, and operands, refusing any option not listed.
-    positive_globs, operands, has_pattern_option = [], [], False
-    index, after_double_dash = 0, False
-    while index < len(words):
-        value = words[index]
-        index += 1
-        if after_double_dash or not value.startswith('-') or value == '-':
-            operands.append(value)
-            continue
-        if value == '--':
-            after_double_dash = True
-            continue
-        option_value = None
-        if value.startswith('--'):
-            name, has_value, attached = value.partition('=')
-            if name in RIPGREP_FLAG_LONGS and not has_value:
-                # `--files` takes no pattern, so every operand is a search root.
-                has_pattern_option = has_pattern_option or name == '--files'
-                continue
-            if name not in RIPGREP_VALUE_LONGS:
-                return f'`rg {name}` is not an option this hook knows to be read-only'
-            if not has_value and index >= len(words):
-                return f'`rg {name}` is missing its value'
-            option_value = attached if has_value else words[index]
-            index += 0 if has_value else 1
-            letter = RIPGREP_LONG_LETTERS.get(name)
-        else:
-            letter = None
-            for position, character in enumerate(value[1:], start=1):
-                if character in RIPGREP_VALUE_LETTERS:
-                    rest = value[position + 1:]
-                    if not rest and index >= len(words):
-                        return f'`rg -{character}` is missing its value'
-                    option_value = rest or words[index]
-                    index += 0 if rest else 1
-                    letter = character
-                    break
-                if character not in RIPGREP_FLAG_LETTERS:
-                    return f'`rg -{character}` is not an option this hook knows to be read-only'
-        if letter in ('e', 'f'):
-            has_pattern_option = True
-        if letter == 'g' and not option_value.startswith('!'):
-            parts = positive_glob_names(option_value)
-            if parts is None:
-                return (f'`rg` glob `{option_value}` has a wildcard in a folder name, an empty '
-                        'part, or syntax this hook reads differently from rg')
-            positive_globs.append((option_value, parts))
+    arguments = ripgrep_arguments(command, bases[0])
+    if isinstance(arguments, str):
+        return arguments
+    positive_globs, paths, _pattern_words = arguments
 
     # A search root goes through the same checks as the cwd, as written and through its links.
-    paths = operands if has_pattern_option else operands[1:]
     roots = []
     for path in paths:
         reason = root_spelling_reason(path)
@@ -1011,9 +1105,10 @@ def decide(command_line, cwd):
     bases, expanding_directories = directory_bases(parsed, cwd)
 
     words = list(tree_words(tree, bash_ast.LineParser(command_line)))
+    # A regex like `'auth\.json'` or `'\$lead'` isn't a path, so it isn't checked as one.
+    seen = ripgrep_pattern_keys(parsed, tree, words, cwd)
     for command in parsed.commands:
         words += list(command_words(command))
-    seen = set()
     for word in words:
         if word is None or (word.raw, word.value) in seen:
             continue
@@ -1044,6 +1139,8 @@ def decide(command_line, cwd):
             or ripgrep_reason(command, bases, globs, names, expanding_directories, deadline)
             or script_reason(command) or fd_reason(command, bases, globs, names, deadline)
         )
+        if isinstance(reason, Rewrite):
+            return 'deny', reason
         if reason:
             return 'ask', f'{reason}; confirm it'
     return None
