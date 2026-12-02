@@ -4,7 +4,7 @@
 
 - Match existing code style and WordPress Core conventions
 
-- Follow 10up engineering best practices
+- Before writing WordPress code in any project, load the matching `relay-eng:10up-*` skill (start with `relay-eng:10up-router` if unsure). Those skills are 10up's current engineering standards. A project's own conventions take precedence over them, like its existing code style, its `CLAUDE.md`, or a skill written for it (such as `wordpress-core-contributing` in `wordpress-develop`). My own global rules take precedence over them too, like the commit message format in `running-commands.md`.
 
 - Make only the minimal change necessary — flag larger refactors instead of doing them
 
