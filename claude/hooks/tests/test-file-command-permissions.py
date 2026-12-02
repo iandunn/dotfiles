@@ -1289,6 +1289,18 @@ class GitBranchSwitchTest(DecisionTest):
         self.assertDecision(ALLOW, f'git -C {self.repo} fetch origin')
         self.assertDecision(ALLOW, f'git -C {self.repo} fetch origin main')
 
+    def test_fetch_of_a_ref_name_with_slashes_allowed(self):
+        self.assertDecision(ALLOW, f'git -C {self.repo} fetch origin feature/PUB-1_some-fix')
+        self.assertDecision(ALLOW, f'git -C {self.repo} fetch origin main pull/2085/head')
+
+    def test_fetch_with_a_slash_in_the_remote_slot_asks(self):
+        """Only the refspecs may hold a `/`, since git reads the first operand as a path."""
+        self.assertDecision(ASK, f'git -C {self.repo} fetch ../sibling main')
+        self.assertDecision(ASK, f'git -C {self.repo} fetch sub/dir main')
+        self.assertDecision(ASK, f'git -C {self.repo} fetch origin pull/1/head:main')
+        self.assertDecision(ASK, f'git -C {self.repo} fetch origin +pull/1/head')
+        self.assertDecision(ASK, f'git -C {self.repo} fetch origin tag release/1.0')
+
     def test_pull_or_fetch_from_a_directory_named_like_a_remote_asks(self):
         self.assertDecision(ASK, f'git -C {self.repo} pull sibling main')
         self.assertDecision(ASK, f'git -C {self.repo} fetch sibling')

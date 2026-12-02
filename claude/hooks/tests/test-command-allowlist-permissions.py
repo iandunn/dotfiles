@@ -4,8 +4,10 @@ Tests for command-allowlist-permissions.py.
 Run with: python3 test-command-allowlist-permissions.py
 """
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -165,6 +167,14 @@ class WpGlobalFlagTest(DecisionTest):
     def test_unknown_leading_global_asks(self):
         self.assertAsks('wp --not-a-real-global post list')
 
+    def test_config_file_asks(self):
+        """`config get` and `config list` `eval` the file `--config-file` names."""
+        self.assertAsks('wp config get FOO --config-file=/tmp/x.php')
+        self.assertAsks('wp config list --config-file /tmp/x.php')
+        self.assertAsks('localwp cli publix -- config get FOO --config-file=/tmp/x.php')
+        self.assertAsks('vip @app.staging wp config get FOO --config-file=/tmp/x.php')
+        self.assertAllows('wp config get DB_NAME')
+
     def test_trailing_code_loading_globals_ask(self):
         """WP-CLI honors these after the subcommand too, so a prefix match must rule them out."""
         self.assertAsks('wp cli version --exec="phpinfo();"')
@@ -182,6 +192,70 @@ class WpGlobalFlagTest(DecisionTest):
         })
         self.assertEqual(code, 0)
         self.assertEqual(decision(stdout), ASK)
+
+
+class LocalwpSitePathTest(DecisionTest):
+    """`localwp cli` accepts a `--path` inside the web root of the site Local has on record."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.home = tempfile.TemporaryDirectory()
+        home = Path(cls.home.name).resolve()
+        cls.site = home / 'sites' / 'core'
+        (cls.site / 'app' / 'public' / 'versions' / 'trunk' / 'src').mkdir(parents=True)
+        (home / 'sites' / 'core-evil').mkdir()
+        (cls.site / 'notes').mkdir()
+        (cls.site / 'escape').symlink_to(home / 'sites' / 'core-evil')
+        (cls.site / 'app' / 'public' / 'escape').symlink_to(home / 'sites' / 'core-evil')
+        local = home / 'Library' / 'Application Support' / 'Local'
+        local.mkdir(parents=True)
+        (local / 'sites.json').write_text(json.dumps({
+            'abc': {'name': 'core', 'path': str(cls.site)},
+        }))
+        cls.site_env = {**os.environ, 'HOME': str(home)}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.home.cleanup()
+
+    def outcome(self, command):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT)],
+            input=json.dumps({'tool_name': 'Bash', 'tool_input': {'command': command}}),
+            capture_output=True,
+            text=True,
+            env=self.site_env,
+        )
+        self.assertEqual(result.returncode, 0, f'non-zero exit for: {command}')
+        return decision(result.stdout.strip())
+
+    def test_path_inside_the_site_allowed(self):
+        src = self.site / 'app' / 'public' / 'versions' / 'trunk' / 'src'
+        self.assertAllows(f'localwp cli core -- plugin list --path={src}')
+        self.assertAllows(f'localwp cli core -- --path={src} site list --fields=blog_id,url')
+
+    def test_path_outside_the_site_asks(self):
+        self.assertAsks(f'localwp cli core -- plugin list --path={self.site.parent / "core-evil"}')
+        self.assertAsks(f'localwp cli core -- plugin list --path={self.site / "escape"}')
+        self.assertAsks(f'localwp cli core -- plugin list --path={self.site}/app/public/escape')
+        self.assertAsks(f'localwp cli core -- plugin list --path={self.site}/../core-evil')
+        self.assertAsks(f'localwp cli core -- plugin list --path={self.site}/app/*')
+        self.assertAsks('localwp cli core -- plugin list --path=app/public')
+        self.assertAsks(f'localwp cli core -- plugin list --path={self.site}')
+        self.assertAsks(f'localwp cli core -- plugin list --path={self.site}/notes')
+
+    def test_write_with_a_path_inside_the_site_asks(self):
+        """The `wp-config.php` there can name a database other than the site's own."""
+        src = self.site / 'app' / 'public' / 'versions' / 'trunk' / 'src'
+        self.assertAsks(f'localwp cli core -- option update blogname x --path={src}')
+        self.assertAsks(f'localwp cli core -- --path={src} cache flush')
+        self.assertAllows('localwp cli core -- cache flush')
+
+    def test_path_for_an_unknown_site_asks(self):
+        self.assertAsks(f'localwp cli other -- plugin list --path={self.site}/app/public')
+
+    def test_wp_path_still_asks(self):
+        self.assertAsks(f'wp plugin list --path={self.site}/app/public')
 
 
 class MetacharacterGuardTest(DecisionTest):
@@ -420,6 +494,12 @@ class LocalWpCliTest(DecisionTest):
         self.assertAllows('localwp cli publix -- post list --post_type=page --fields=ID')
         self.assertAllows('localwp cli "comics kingdom" -- plugin list')
         self.assertAllows('localwp cli publix -- --url=publix.test/jobs post list')
+        self.assertAllows('localwp cli publix -- core is-installed --network')
+        self.assertAllows('localwp cli publix -- config has DISABLE_WP_CRON')
+        self.assertAllows('localwp cli publix -- cli has-command akismet')
+        self.assertAllows('localwp cli publix -- cache type')
+        self.assertAllows('localwp cli publix -- post exists 3565')
+        self.assertAllows('localwp cli publix -- post url-to-id https://publix.test/jobs/')
 
 
     def test_unlisted_wp_commands_ask(self):

@@ -113,8 +113,12 @@ WP_SKIPPABLE_GLOBAL_FLAGS = frozenset({
 # WP-CLI globals that load or run arbitrary code, or retarget the command at another machine
 # (`--ssh` and `--http` are both remote transports). `--path` belongs here too, because WP-CLI
 # runs the `wp-config.php` it finds there, and that can be a file anyone with write access to the
-# project planted. No subcommand is safe enough to outweigh one of these.
+# project planted. `localwp cli` is the exception, for a read with a path inside that site's web
+# root; see `strip_localwp_site_paths`. `wp config`'s `--config-file` isn't a global, but
+# `config get` and `config list` `eval` the file it names. No subcommand is safe enough to
+# outweigh one of these.
 WP_DISQUALIFYING_GLOBAL_FLAGS = frozenset({
+    '--config-file',
     '--context',
     '--exec',
     '--http',
@@ -170,15 +174,19 @@ WP_READ_ALLOWED = [
     'akismet status',
     'cache get',
     'cache stats',
+    'cache type',
     'cap list',
+    'cli has-command',
     'cli info',
     'cli version',
     'comment count',
     'comment get',
     'comment list',
     'config get',
+    'config has',
     'config list',
     'core check-update',
+    'core is-installed',
     'core version',
     'cron event list',
     'cron schedule list',
@@ -212,12 +220,14 @@ WP_READ_ALLOWED = [
     'plugin is-installed',
     'plugin list',
     'plugin verify-checksums',
+    'post exists',
     'post get',
     'post list',
     'post meta get',
     'post meta list',
     'post meta pluck',
     'post term list',
+    'post url-to-id',
     'post-type get',
     'post-type list',
     'publix petition-load-test count',
@@ -570,6 +580,13 @@ LOCALWP_BINARY = os.path.expanduser('~/Library/Application Support/Local/bin/loc
 # matches the literal `localwp *`. Any other spelling runs sandboxed and can't reach Local's
 # socket, so it's denied with a pointer to this one instead of failing with `connect EPERM`.
 LOCALWP_CANONICAL_SPELLING = re.compile(r'localwp( |$)')
+
+# Local's registry of sites, which maps each site's name to its folder.
+LOCALWP_SITES_FILE = os.path.expanduser('~/Library/Application Support/Local/sites.json')
+
+# The value of a `localwp cli` `--path=` that the hook will resolve. It's absolute and has nothing
+# bash could expand, so the path checked is the path WP-CLI gets.
+LOCALWP_PATH_VALUE = re.compile(r'/[A-Za-z0-9._/@+-]+')
 
 # An unquoted `--key=` at the start of a word, with nothing in the key that bash could expand. The
 # key must be lowercase, like every flag the hook disqualifies, so `nocaseglob` can't widen a
@@ -1216,17 +1233,73 @@ def decide_localwp(tokens, config, raw):
         return ASK, 'only "localwp cli <site> -- <wp-cli command>" is allowlisted for localwp cli'
 
     site = tokens[1]
-    proxied_tokens, disqualifying_flag = normalize_wp(tokens[3:])
+    wp_tokens = strip_localwp_site_paths(site, tokens[3:])
+    proxied_tokens, disqualifying_flag = normalize_wp(wp_tokens)
     if disqualifying_flag:
         return ASK, f'"{disqualifying_flag}" can run arbitrary code or retarget the command'
 
-    outcome = match_wp_allowlist(proxied_tokens, config['delegates']['cli'], raw)
+    # A stripped `--path` can load a `wp-config.php` that names another database, so only reads
+    # pass with one.
+    allowed = config['delegates']['cli']
+    if len(wp_tokens) != len(tokens) - 3:
+        allowed = WP_READ_ALLOWED + WP_LOCAL_READ_ALLOWED
+
+    outcome = match_wp_allowlist(proxied_tokens, allowed, raw)
     if outcome:
         decision, reason = outcome
         if decision == ALLOW:
             reason = f'{reason}, through localwp on site "{site}"'
         return decision, reason
     return ASK, 'proxied WP-CLI command is not allowlisted'
+
+
+def localwp_site_root(site):
+    """The real path of a Local site's web root, looked up by name, or None if it can't be found.
+
+    It's the web root rather than the site folder, because the folder also holds things like notes
+    and other repositories, which the site never loads.
+    """
+    try:
+        with open(LOCALWP_SITES_FILE, encoding='utf-8') as sites_file:
+            sites = json.load(sites_file)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(sites, dict):
+        return None
+
+    roots = [
+        entry.get('path') for entry in sites.values()
+        if isinstance(entry, dict) and entry.get('name') == site
+    ]
+    if len(roots) != 1 or not isinstance(roots[0], str) or not roots[0].startswith('/'):
+        return None
+    return os.path.realpath(os.path.join(roots[0], 'app', 'public'))
+
+
+def strip_localwp_site_paths(site, tokens):
+    """Drop each `--path=` inside the web root of the Local site the command runs against.
+
+    `--path` is disqualifying because WP-CLI runs the `wp-config.php` it finds there. Inside the
+    site's own web root, that's code an allowlisted command would already run through the site's
+    plugins and themes, so it adds nothing. Any other `--path` stays and asks. The caller limits
+    a command that had one stripped to reads.
+    """
+    if not any(token.startswith('--path=') for token in tokens):
+        return tokens
+
+    root = localwp_site_root(site)
+    if root is None:
+        return tokens
+
+    kept = []
+    for token in tokens:
+        value = token.partition('=')[2] if token.startswith('--path=') else None
+        if value is not None and LOCALWP_PATH_VALUE.fullmatch(value):
+            resolved = os.path.realpath(value)
+            if resolved == root or resolved.startswith(root + os.sep):
+                continue
+        kept.append(token)
+    return kept
 
 
 def strip_repo_flags(name, tokens):

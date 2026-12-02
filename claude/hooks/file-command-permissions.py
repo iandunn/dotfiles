@@ -381,6 +381,11 @@ GIT_READ_ONLY_SUBCOMMANDS = frozenset({
 # name beginning with `.`, which is what keeps `.` and `..` on the path side of the line.
 GIT_REMOTE_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]*')
 
+# A `git fetch` refspec that only names a ref, like `feature/foo` or `pull/123/head`. Only the first
+# operand is read as a repository, so a `/` is safe after it. The pattern leaves out `:` and `+`,
+# which can force-update a local branch.
+GIT_FETCH_REF_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._/-]*')
+
 # The `git fetch` options this hook vouches for. Anything else asks, because an option it doesn't
 # recognize might take the next argument as its value and shift a path into the remote's slot.
 # `--force` is left off because it lets a refspec overwrite a local branch.
@@ -961,9 +966,13 @@ def git_read_only_option_reason(subcommand, arguments, cwd, git_cwd):
                     return f'`{argument}` is not an option this hook can vouch for on git fetch'
             else:
                 operands.append(argument)
-        # Every operand has to look like a plain name too, so a path can't sit in a refspec slot.
-        for operand in operands:
-            if not GIT_REMOTE_NAME.fullmatch(operand):
+        # Every operand has to look like a plain name too, so a path can't sit in the remote's slot.
+        for index, operand in enumerate(operands):
+            # `tag <name>` is shorthand for `refs/tags/<name>:refs/tags/<name>`, which writes a tag.
+            if index > 0 and operand == 'tag':
+                return '`tag <name>` makes git fetch create a local tag; confirm it'
+            pattern = GIT_REMOTE_NAME if index == 0 else GIT_FETCH_REF_NAME
+            if not pattern.fullmatch(operand):
                 return (f'`{operand}` is not a plain name, and a URL, path, or `ext::` helper can '
                         'make git fetch run a program')
         return git_remote_operands_hazard(git_cwd, 'fetch', operands)
