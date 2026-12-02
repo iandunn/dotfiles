@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -208,6 +208,93 @@ test("prints nothing when the refreshed title is the same", withSandbox((directo
 
   const { stdout } = prompt(directory, { prompt: "next", session_title: "1234 Footer fix" });
   assert.equal(stdout, "");
+}));
+
+// -- the parallel-plan prefix --
+
+// Global git config is left out, so the user's commit signing and hooks don't run on the fixture.
+function git(cwd, ...args) {
+  execFileSync("git", ["-C", cwd, ...args], {
+    stdio: "ignore",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+  });
+}
+
+// A linked worktree where `EnterWorktree` puts one, inside the project's own repository.
+function makeWorktree(directory) {
+  const project = join(directory, PROJECT);
+  const worktree = join(project, ".claude", "worktrees", "parallel");
+  git(project, "init", "--quiet");
+  git(project, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--quiet", "--allow-empty", "-m", "init");
+  git(project, "worktree", "add", "--quiet", "--detach", worktree);
+  return worktree;
+}
+
+test("prefixes the first title in a parallel-plan worktree", withSandbox((directory) => {
+  const cwd = makeWorktree(directory);
+  const { stdout } = prompt(directory, { prompt: "pplan fix the footer", cwd }, { output: "Footer fix" });
+  assert.equal(titleFrom(stdout), "[P] Footer fix");
+  assert.equal(readState(directory).applied, "[P] Footer fix");
+}));
+
+test("adds the prefix after entering a worktree, without a new title", withSandbox((directory) => {
+  const cwd = makeWorktree(directory);
+  writeState(directory, { applied: "1234 Footer fix", firstPrompt: "WEB-1234", sequence: 1 });
+
+  const { stdout } = prompt(directory, { prompt: "build", cwd, session_title: "1234 Footer fix" });
+  assert.equal(titleFrom(stdout), "[P] 1234 Footer fix");
+}));
+
+test("removes the prefix after leaving the worktree, when the refresh kept the same title", withSandbox((directory) => {
+  makeWorktree(directory);
+  writeState(directory, { applied: "[P] 1234 Footer fix", firstPrompt: "WEB-1234", sequence: 1 });
+  writeState(directory, { sequence: 1, title: "1234 Footer fix" }, ".refresh");
+
+  const { stdout } = prompt(directory, { prompt: "next", session_title: "[P] 1234 Footer fix" });
+  assert.equal(titleFrom(stdout), "1234 Footer fix");
+  assert.equal(readState(directory).applied, "1234 Footer fix");
+}));
+
+test("keeps the prefix in the worktree when the refresh gives a new title", withSandbox((directory) => {
+  const cwd = makeWorktree(directory);
+  writeState(directory, { applied: "[P] 1234 Footer fix", firstPrompt: "WEB-1234", sequence: 1 });
+  writeState(directory, { sequence: 1, title: "1234 Footer fix, mobile" }, ".refresh");
+
+  const { stdout } = prompt(directory, { prompt: "next", cwd, session_title: "[P] 1234 Footer fix" });
+  assert.equal(titleFrom(stdout), "[P] 1234 Footer fix, mobile");
+}));
+
+test("prints nothing in the worktree when the prefixed title is the same", withSandbox((directory) => {
+  const cwd = makeWorktree(directory);
+  writeState(directory, { applied: "[P] 1234 Footer fix", firstPrompt: "WEB-1234", sequence: 1 });
+  writeState(directory, { sequence: 1, title: "1234 Footer fix" }, ".refresh");
+
+  const { stdout } = prompt(directory, { prompt: "next", cwd, session_title: "[P] 1234 Footer fix" });
+  assert.equal(stdout, "");
+}));
+
+test("leaves the prefix off a worktrees folder that isn't a linked worktree", withSandbox((directory) => {
+  makeWorktree(directory);
+  const cwd = join(directory, PROJECT, ".claude", "worktrees", "plain");
+  mkdirSync(cwd, { recursive: true });
+  const { stdout } = prompt(directory, { prompt: "fix the footer", cwd }, { output: "Footer fix" });
+  assert.equal(titleFrom(stdout), "Footer fix");
+}));
+
+test("strips a prefix the model adds on its own", withSandbox((directory) => {
+  const { stdout } = prompt(directory, { prompt: "pplan fix the footer" }, { output: "[P] Footer fix" });
+  assert.equal(titleFrom(stdout), "Footer fix");
+}));
+
+test("strips the model's prefix before capping the title length", withSandbox((directory) => {
+  const { stdout } = prompt(directory, { prompt: "pplan fix the footer" }, { output: `[P] ${"x".repeat(100)}` });
+  assert.equal(titleFrom(stdout), "x".repeat(100));
+}));
+
+test("gives the model the current title without the prefix", withSandbox((directory) => {
+  writeState(directory, { sequence: 1, title: "x", ticket: null, ticketLookedUp: true }, ".refresh");
+  const [title] = refresh(directory, { prompt: "next", currentTitle: "[P] 1234 Footer fix", sequence: 2 });
+  assert.match(title.stdin, /<current_title>1234 Footer fix<\/current_title>/);
 }));
 
 // -- leaving the user's title alone --
@@ -505,8 +592,8 @@ test("keeps only the first line of the output", withSandbox((directory) => {
 }));
 
 test("caps the title length", withSandbox((directory) => {
-  const { stdout } = prompt(directory, { prompt: "Fix the footer" }, { output: "x".repeat(100) });
-  assert.equal(titleFrom(stdout).length, 60);
+  const { stdout } = prompt(directory, { prompt: "Fix the footer" }, { output: "x".repeat(150) });
+  assert.equal(titleFrom(stdout).length, 100);
 }));
 
 // -- failures --
