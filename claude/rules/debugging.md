@@ -6,6 +6,8 @@
 
 - Use subagents when exploring the codebase to speed it up.
 
+- When you start a bug ticket, especially a security ticket, reproduce the bug on the local site before you propose a fix or quiz me. Then give me steps to see it myself, like a URL and what to click, a WP-CLI command, or a `curl` or `fetch()` snippet, plus what I should observe. Run the steps exactly as written first. If you can't reproduce the bug, tell me that instead.
+
 - When you fix a bug in one area of the code, check to see if it's occurring in other areas too
 
 <!-- My global gitignore covers `.claude`, which keeps scratch files out of commits while leaving them visible to me. -->
