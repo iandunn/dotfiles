@@ -19,16 +19,21 @@ const CONTROL_CHARACTER_PATTERN = /[\x00-\x1f\x7f]/;
 const WORKTREE_NAME_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._\/-]*$/;
 
 // Quitting VS Code kills every terminal, and the snapshot has to survive that. So a session is
-// only forgotten when it's gone for longer than a shutdown takes, which the extension host
-// never lives long enough to see.
+// only forgotten when its `claude` process has been gone for longer than a shutdown takes, which
+// the extension host never lives long enough to see.
 const MISSES_BEFORE_FORGETTING = 2;
 const CLOSE_GRACE_MS = 5000;
+
+// A terminal that's still starting, or reconnecting after a reload, can take a while to report
+// its process, and one that never does mustn't stall every poll after it.
+const PROCESS_ID_TIMEOUT_MS = 2000;
+const RESTORE_PROCESS_ID_TIMEOUT_MS = 15000;
 
 // A resume that hasn't started by then failed, like when its transcript was deleted, so the
 // session is forgotten rather than reopened as a dead terminal on every restart.
 const RESUME_TIMEOUT_MS = 60000;
 
-// Terminal -> { sessionId, misses } for terminals seen running Claude in this window.
+// Terminal -> { sessionId, pid, misses } for terminals seen running Claude in this window.
 const tracked = new Map();
 
 // Sessions this window already reopened, so a second Restore doesn't open them twice before
@@ -57,6 +62,9 @@ const SHELLS = new Set(['bash', 'zsh', 'sh']);
 let workspaceState = null;
 let polling = false;
 
+// Written to VS Code's log folder, so it's still there after a crash or restart.
+let log = null;
+
 function getSaved() {
   return workspaceState.get(STATE_KEY, []);
 }
@@ -74,18 +82,39 @@ function clearCaches(sessionId) {
   recordSearches.delete(sessionId);
 }
 
-function forget(sessionIds) {
-  sessionIds.forEach(clearCaches);
-  const remaining = getSaved().filter((session) => !sessionIds.includes(session.sessionId));
-  return setSaved(remaining);
+// Timers can still fire after the extension is deactivated and the channel is disposed, and a
+// failed log line mustn't stop the state from being written.
+function writeLog(level, message) {
+  try {
+    log[level](message);
+  } catch (error) {
+    // The channel is closed.
+  }
 }
 
+function logForgotten(session, reason) {
+  const name = displayName(session.name || 'unnamed');
+  writeLog('info', `Forgot ${displayName(session.sessionId)} (${name}): ${reason}`);
+}
+
+function forget(sessionIds, reason) {
+  sessionIds.forEach(clearCaches);
+  const saved = getSaved();
+  const forgotten = saved.filter((session) => sessionIds.includes(session.sessionId));
+  const written = setSaved(saved.filter((session) => !sessionIds.includes(session.sessionId)));
+  forgotten.forEach((session) => logForgotten(session, reason));
+  return written;
+}
+
+// Resolves to `null` when `ps` fails, like when the system is out of processes, so a failure
+// isn't mistaken for every session having exited.
 function listProcesses() {
   return new Promise((resolve) => {
     execFile('ps', ['-axo', 'pid=,ppid=,comm='], (error, stdout) => {
       const processes = new Map();
       if (error) {
-        resolve(processes);
+        writeLog('warn', `ps failed: ${error.message}`);
+        resolve(null);
         return;
       }
       for (const line of stdout.split('\n')) {
@@ -94,9 +123,22 @@ function listProcesses() {
           processes.set(Number(match[1]), { ppid: Number(match[2]), command: match[3] });
         }
       }
-      resolve(processes);
+      resolve(processes.size ? processes : null);
     });
   });
+}
+
+function processIdOf(terminal, timeoutMs = PROCESS_ID_TIMEOUT_MS) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(undefined), timeoutMs);
+  });
+  return Promise.race([terminal.processId, timeout]).finally(() => clearTimeout(timer));
+}
+
+function isClaudeProcess(pid, processes) {
+  const processInfo = processes.get(pid);
+  return Boolean(processInfo) && path.basename(processInfo.command) === 'claude';
 }
 
 // Claude Code keeps a file per running session in `~/.claude/sessions`. Files from sessions
@@ -113,13 +155,12 @@ function readLiveSessions(processes) {
   for (const file of files) {
     try {
       const session = JSON.parse(fs.readFileSync(path.join(SESSIONS_DIR, file), 'utf8'));
-      const processInfo = processes.get(session.pid);
       const isValid = Number.isInteger(session.pid)
         && SESSION_ID_PATTERN.test(session.sessionId)
         && typeof session.cwd === 'string'
         && session.kind === 'interactive';
 
-      if (isValid && processInfo && path.basename(processInfo.command) === 'claude') {
+      if (isValid && isClaudeProcess(session.pid, processes)) {
         sessions.push(session);
       }
     } catch (error) {
@@ -448,6 +489,13 @@ async function readTranscript(transcript) {
   return { cwd, worktree };
 }
 
+// Session names can come from conversation text, and VS Code renders Markdown links in
+// notifications, including `command:` links, so the characters that form a link or break a line
+// are removed before a name is shown or logged.
+function displayName(value) {
+  return String(value).replace(/[\[\]()\x00-\x1f\x7f]/g, '').slice(0, 200);
+}
+
 function shellQuote(value) {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
@@ -473,8 +521,11 @@ async function poll() {
   if (!terminals.length) {
     return;
   }
-  const shellPids = await Promise.all(terminals.map((terminal) => terminal.processId));
+  const shellPids = await Promise.all(terminals.map((terminal) => processIdOf(terminal)));
   const processes = await listProcesses();
+  if (!processes) {
+    return;
+  }
   const shellPidSet = new Set(shellPids);
 
   const sessionsByShell = new Map();
@@ -507,7 +558,7 @@ async function poll() {
       // reopened terminal that this session should resume in.
       const entry = {
         sessionId: session.sessionId,
-        name: session.name || '',
+        name: typeof session.name === 'string' ? session.name : '',
         terminalIndex: index,
       };
       // The restore only looks for the session's records in transcripts written since then.
@@ -522,17 +573,34 @@ async function poll() {
       );
       if (position === -1) {
         saved.push(entry);
+        writeLog(
+          'info',
+          `Saved ${session.sessionId} (${displayName(entry.name || 'unnamed')}) in terminal ${index}`
+        );
       } else {
         saved[position] = entry;
       }
       if (previousId && previousId !== session.sessionId) {
         clearCaches(previousId);
       }
-      tracked.set(terminal, { sessionId: session.sessionId, misses: 0 });
-    } else if (previous) {
-      // Claude exited, but the terminal is still open.
+      tracked.set(terminal, { sessionId: session.sessionId, pid: session.pid, misses: 0 });
+    } else if (previous && shellPids[index] !== undefined) {
+      // Claude exited, but the terminal is still open. It only counts as exited when the
+      // terminal's shell is known and the `claude` process it was running is no longer under it,
+      // so a terminal that didn't report its shell in time doesn't lose its session.
+      const shellPid = shellPids[index];
+      const isStillRunning = isClaudeProcess(previous.pid, processes)
+        && findShellPid(previous.pid, processes, new Set([shellPid])) === shellPid;
+      if (isStillRunning) {
+        previous.misses = 0;
+        return;
+      }
       previous.misses++;
       if (previous.misses >= MISSES_BEFORE_FORGETTING) {
+        const forgotten = saved.find((item) => item.sessionId === previous.sessionId);
+        if (forgotten) {
+          logForgotten(forgotten, `its claude process ${previous.pid} exited`);
+        }
         saved = saved.filter((item) => item.sessionId !== previous.sessionId);
         clearCaches(previous.sessionId);
         tracked.delete(terminal);
@@ -551,7 +619,7 @@ async function pollOnce() {
   try {
     await poll();
   } catch (error) {
-    console.error('claude-session-restore: poll failed', error);
+    writeLog('error', `Poll failed: ${error && error.stack ? error.stack : error}`);
   } finally {
     polling = false;
   }
@@ -560,18 +628,31 @@ async function pollOnce() {
 async function forgetIfNotResumed(sessionId) {
   restored.delete(sessionId);
   const processes = await listProcesses();
+  if (!processes) {
+    return;
+  }
   const isRunning = readLiveSessions(processes).some((session) => session.sessionId === sessionId);
   if (!isRunning) {
-    await forget([sessionId]);
+    await forget([sessionId], `it wasn't running ${RESUME_TIMEOUT_MS / 1000}s after the restore`);
   }
 }
 
-// Terminal index -> terminal, for terminals whose shell isn't running anything. Those are the
-// ones VS Code reopened after a restart, with fresh shells in place of the sessions. A terminal
-// someone has typed in is left alone, since the command would be appended to whatever's there.
-async function findIdleTerminals(processes) {
+// Terminal index -> terminal, for terminals whose shell isn't running anything, and the process
+// list that was checked against. Those are the ones VS Code reopened after a restart, with fresh
+// shells in place of the sessions. A terminal someone has typed in is left alone, since the
+// command would be appended to whatever's there.
+async function findIdleTerminals() {
   const terminals = vscode.window.terminals;
-  const shellPids = await Promise.all(terminals.map((terminal) => terminal.processId));
+  // Terminals that are still being revived after a restart can be slow to report their shell, and
+  // a missed one would get a duplicate terminal, so this waits longer than a poll does.
+  const shellPids = await Promise.all(
+    terminals.map((terminal) => processIdOf(terminal, RESTORE_PROCESS_ID_TIMEOUT_MS))
+  );
+  // Listed after the wait, so a program started in a terminal meanwhile is seen.
+  const processes = await listProcesses();
+  if (!processes) {
+    return { idle: null, processes: null };
+  }
   const busyShells = new Set([...processes.values()].map((processInfo) => processInfo.ppid));
 
   const idle = new Map();
@@ -580,16 +661,21 @@ async function findIdleTerminals(processes) {
     const isIdleShell = shell
       && SHELLS.has(path.basename(shell.command).replace(/^-/, ''))
       && !busyShells.has(shellPids[index]);
+    const isHidden = Boolean(terminal.creationOptions && terminal.creationOptions.hideFromUser);
 
-    if (isIdleShell && !terminal.state.isInteractedWith && !tracked.has(terminal)) {
+    if (isIdleShell && !isHidden && !terminal.state.isInteractedWith && !tracked.has(terminal)) {
       idle.set(index, terminal);
     }
   });
-  return idle;
+  return { idle, processes };
 }
 
 async function restore() {
   const processes = await listProcesses();
+  if (!processes) {
+    vscode.window.showErrorMessage("Couldn't list running processes, so nothing was restored.");
+    return;
+  }
   const liveSessions = readLiveSessions(processes);
   const running = new Set(liveSessions.map((session) => session.sessionId));
   const toRestore = getSaved().filter(
@@ -613,11 +699,16 @@ async function restore() {
 
   // Checked after reading the transcripts, which can take seconds, and again right before
   // typing, so text someone starts typing meanwhile isn't run with the command appended.
-  const currentProcesses = await listProcesses();
-  const idleTerminals = await findIdleTerminals(currentProcesses);
+  const { idle: idleTerminals, processes: currentProcesses } = await findIdleTerminals();
+  if (!currentProcesses) {
+    ready.forEach((target) => restored.delete(target.session.sessionId));
+    vscode.window.showErrorMessage("Couldn't list running processes, so nothing was restored.");
+    return;
+  }
   const liveNow = readLiveSessions(currentProcesses);
   const resumedMeanwhile = new Set(liveNow.map((liveSession) => liveSession.sessionId));
   const transcriptsInUse = liveTranscriptIds(liveNow, index);
+  const resumed = [];
   for (const { session, transcriptId, root, worktreeName } of ready) {
     if (resumedMeanwhile.has(session.sessionId)) {
       continue;
@@ -625,7 +716,9 @@ async function restore() {
     if (transcriptsInUse.has(transcriptId)) {
       // The poll saves the session that's writing it in its own slot.
       if (transcriptId !== session.sessionId) {
-        await forget([session.sessionId]);
+        await forget(
+          [session.sessionId], `a running session is writing its transcript ${transcriptId}`
+        );
       }
       continue;
     }
@@ -634,20 +727,40 @@ async function restore() {
     const worktreeOption = worktreeName ? `--worktree ${shellQuote(worktreeName)} ` : '';
     const command = `claude ${worktreeOption}--resume ${transcriptId}`;
     const reopened = idleTerminals.get(session.terminalIndex);
+    const name = displayName(session.name || session.sessionId);
     if (reopened && !reopened.state.isInteractedWith) {
       idleTerminals.delete(session.terminalIndex);
+      // Brought into view, because a reopened terminal can be one the user doesn't see.
+      reopened.show(true);
       reopened.sendText(`cd ${shellQuote(root)} && ${command}`);
+      resumed.push(`${name} (in reopened terminal "${displayName(reopened.name)}")`);
     } else {
-      const name = session.name || 'claude';
-      vscode.window.createTerminal({ name, cwd: root }).sendText(command);
+      const terminalName = displayName(session.name || 'claude');
+      const terminal = vscode.window.createTerminal({ name: terminalName, cwd: root });
+      terminal.show(true);
+      terminal.sendText(command);
+      resumed.push(`${name} (in a new terminal)`);
     }
+    writeLog(
+      'info', `Resumed ${session.sessionId} as ${transcriptId}: ${resumed[resumed.length - 1]}`
+    );
     setTimeout(() => forgetIfNotResumed(session.sessionId), RESUME_TIMEOUT_MS);
+  }
+
+  if (resumed.length) {
+    vscode.window.showInformationMessage(
+      `Resumed ${resumed.length} Claude ${resumed.length === 1 ? 'session' : 'sessions'}: `
+        + resumed.join('; ')
+    );
   }
 
   const lostWorktrees = ready.filter((target) => target.lostWorktree);
   if (lostWorktrees.length) {
     const details = lostWorktrees
-      .map((target) => `${target.session.name || target.session.sessionId}: ${target.lostWorktree}`)
+      .map((target) => {
+        const name = displayName(target.session.name || target.session.sessionId);
+        return `${name}: ${displayName(target.lostWorktree)}`;
+      })
       .join('\n');
     vscode.window.showWarningMessage(
       'These sessions were resumed outside the worktree they were in. Check each worktree for '
@@ -657,8 +770,13 @@ async function restore() {
   }
 
   if (skipped.length) {
-    await forget(skipped.map((session) => session.sessionId));
-    const names = skipped.map((session) => session.name || session.sessionId).join(', ');
+    await forget(
+      skipped.map((session) => session.sessionId),
+      'no transcript or usable project folder was found to resume it from'
+    );
+    const names = skipped
+      .map((session) => displayName(session.name || session.sessionId))
+      .join(', ');
     vscode.window.showWarningMessage(
       `These sessions couldn't be restored, so they were removed: ${names}`
     );
@@ -695,17 +813,22 @@ async function resolveTarget(session, index) {
 
 function activate(context) {
   workspaceState = context.workspaceState;
+  log = vscode.window.createOutputChannel('Claude Session Restore', { log: true });
 
   const timer = setInterval(pollOnce, POLL_INTERVAL_MS);
 
   context.subscriptions.push(
+    log,
     { dispose: () => clearInterval(timer) },
     vscode.commands.registerCommand('claudeSessionRestore.restore', restore),
     vscode.window.onDidCloseTerminal((terminal) => {
       const previous = tracked.get(terminal);
       tracked.delete(terminal);
       if (previous) {
-        setTimeout(() => forget([previous.sessionId]), CLOSE_GRACE_MS);
+        setTimeout(
+          () => forget([previous.sessionId], `its terminal "${terminal.name}" was closed`),
+          CLOSE_GRACE_MS
+        );
       }
     })
   );
