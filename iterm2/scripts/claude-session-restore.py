@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # Resumes the Claude Code sessions that were running in iTerm before it last quit, like during a
 # reboot or a force quit, using the snapshots that `claude-session-snapshot.py` saves. Run it from
-# iTerm's Scripts menu after iTerm has reopened its windows.
+# iTerm's Scripts menu after iTerm has reopened its windows. A session whose pane iTerm didn't
+# reopen gets a new tab, in a window standing in for the one it was saved from.
 
 import asyncio
 import datetime
@@ -39,6 +40,9 @@ SHUTDOWN_WINDOW_SECONDS = 180
 # a session that starts in a background tab, or alongside several others, can fail that check.
 # Each one gets its tab brought to the front and time to finish starting before the next one.
 RESUME_DELAY_SECONDS = 3
+
+# A tab the restore opens needs its shell running before the command is typed into it.
+SHELL_START_TIMEOUT_SECONDS = 15
 
 
 def log(message):
@@ -136,6 +140,20 @@ def claude_panes(snapshot):
             for pane_index, pane in enumerate(tab["panes"]):
                 if isinstance(pane, dict) and isinstance(pane.get("claude"), dict):
                     yield window, tab_index, pane_index, pane
+
+
+def pane_ids(snapshot):
+    """Returns the IDs of every pane in the snapshot, whether or not it was running Claude."""
+    ids = set()
+    windows = snapshot.get("windows")
+    for window in windows if isinstance(windows, list) else []:
+        tabs = window.get("tabs") if isinstance(window, dict) else None
+        for tab in tabs if isinstance(tabs, list) else []:
+            panes = tab.get("panes") if isinstance(tab, dict) else None
+            for pane in panes if isinstance(panes, list) else []:
+                if isinstance(pane, dict) and isinstance(pane.get("pane"), str):
+                    ids.add(pane["pane"])
+    return ids
 
 
 def read_transcript(path):
@@ -360,6 +378,32 @@ async def find_pane(app, window_frames, saved_window, tab_index, pane_index, pan
     return None, None
 
 
+async def open_pane(connection, opened_windows, saved_window):
+    """Opens a tab for a session whose pane iTerm didn't restore, in a window standing in for the
+    saved one, so the sessions that shared a window share one again."""
+    window = opened_windows.get(saved_window.get("window"))
+    if window is None:
+        window = await iterm2.Window.async_create(connection)
+        if window is None:
+            return None
+        opened_windows[saved_window.get("window")] = window
+        tab = window.current_tab
+    else:
+        tab = await window.async_create_tab()
+    return tab.current_session if tab else None
+
+
+async def wait_for_shell(session):
+    """Returns the pane's job name once its shell has started, or the last one seen."""
+    job = ""
+    for _ in range(int(SHELL_START_TIMEOUT_SECONDS / 0.5)):
+        job = (await session.async_get_variable("jobName") or "").lstrip("-")
+        if job in SHELLS:
+            break
+        await asyncio.sleep(0.5)
+    return job
+
+
 async def restore(connection):
     app = await iterm2.async_get_app(connection)
 
@@ -397,6 +441,11 @@ async def restore(connection):
     lost_worktrees = []
     skipped = {}
     used_panes = set()
+    opened_windows = {}
+    # Saved panes that already got a new tab, so an older session from the same pane isn't
+    # resumed beside the one that replaced it.
+    replaced_panes = set()
+    newest_pane_ids = pane_ids(recent[-1])
 
     # One pass over the recent transcripts finds where the saved and running sessions last wrote.
     saved_sessions = {}
@@ -447,14 +496,32 @@ async def restore(connection):
                 session, matched_by = await find_pane(
                     app, window_frames, saved_window, tab_index, pane_index, pane.get("pane")
                 )
-                if not session:
+                job = None
+                if session:
+                    if session.session_id in used_panes:
+                        reason = "pane already resumed another session"
+                    else:
+                        job = (await session.async_get_variable("jobName") or "").lstrip("-")
+                elif pane.get("pane") not in newest_pane_ids:
+                    # The pane was closed before iTerm quit, so its session isn't brought back.
                     reason = "pane not found"
-                elif session.session_id in used_panes:
+                elif pane.get("pane") in replaced_panes:
                     reason = "pane already resumed another session"
                 else:
-                    job = (await session.async_get_variable("jobName") or "").lstrip("-")
-                    if job not in SHELLS:
-                        reason = "pane is running %s" % job
+                    replaced_panes.add(pane.get("pane"))
+                    # Each session gets one new tab, so older snapshots don't open more for it.
+                    done.add(session_id)
+                    matched_by = "new tab"
+                    try:
+                        session = await open_pane(connection, opened_windows, saved_window)
+                        if session:
+                            job = await wait_for_shell(session)
+                        else:
+                            reason = "pane not found, and a new tab couldn't be opened"
+                    except Exception as error:
+                        reason = "pane not found, and opening a new tab failed: %r" % error
+                if not reason and job not in SHELLS:
+                    reason = "pane is running %s" % job
 
             if reason:
                 skipped.setdefault(session_id, "%s (%s)" % (label, reason))
