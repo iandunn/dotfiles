@@ -17,13 +17,13 @@ source "$(dirname "$0")/common.sh"
 # could just deal with that for publix only for now
 
 export PATH="$HOME/Library/Application Support/Local/lightning-services/mysql-8.0.35+4/bin/darwin$PROCESSOR_DIRECTORY_SUFFIX/bin:$PATH"
-export PATH="$HOME/Library/Application Support/Local/lightning-services/php-8.3.30+1/bin/darwin$PROCESSOR_DIRECTORY_SUFFIX/bin:$PATH"
+export PATH="$HOME/Library/Application Support/Local/lightning-services/php-8.5.13+4/bin/darwin$PROCESSOR_DIRECTORY_SUFFIX/bin:$PATH"
 export PATH="/Applications/Local.app/Contents/Resources/extraResources/bin/wp-cli/posix:$PATH"
 export PATH="/Applications/Local.app/Contents/Resources/extraResources/bin/composer/posix:$PATH"
 export PATH="$SITE_PATH/vendor/bin:$PATH"
 ## todo update ^ based on composer path
 
-export MAGICK_CODER_MODULE_PATH="$HOME/Library/Application Support/Local/lightning-services/php-8.3.30+1/bin/darwin$PROCESSOR_DIRECTORY_SUFFIX/ImageMagick/modules-Q16/coders"
+export MAGICK_CODER_MODULE_PATH="$HOME/Library/Application Support/Local/lightning-services/php-8.5.13+4/bin/darwin$PROCESSOR_DIRECTORY_SUFFIX/ImageMagick/modules-Q16/coders"
 
 
 echo "----"
