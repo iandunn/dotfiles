@@ -21,6 +21,8 @@ add_filter( 'auto_update_plugin', '__return_false' );
 add_filter( 'auto_update_theme', '__return_false' );
 add_filter( 'cron_schedules', __NAMESPACE__ . '\add_five_minute_cron_schedule' );
 add_action( 'init', __NAMESPACE__ . '\reschedule_core_version_check', 11 );
+add_action( 'init', __NAMESPACE__ . '\schedule_log_trimming' );
+add_action( 'iandunn_trim_logs', __NAMESPACE__ . '\trim_logs' );
 
 // Jetpack prevents me from logging in w/ "password" as my password.
 // This doesn't make sense in a local env
@@ -63,6 +65,84 @@ function reschedule_core_version_check() {
 
 	wp_clear_scheduled_hook( 'wp_version_check' );
 	wp_schedule_event( time(), 'every_five_minutes', 'wp_version_check' );
+}
+
+/**
+ * Schedule the hourly log trimming.
+ *
+ * The logs are shared by the whole network, so only the main site needs the event.
+ */
+function schedule_log_trimming() {
+	if ( ! is_main_site() || wp_next_scheduled( 'iandunn_trim_logs' ) ) {
+		return;
+	}
+
+	wp_schedule_event( time(), 'hourly', 'iandunn_trim_logs' );
+}
+
+/**
+ * Trim `debug.log` and Local's PHP and nginx logs so they don't fill up the disk.
+ */
+function trim_logs() {
+	$max_bytes = 10 * MB_IN_BYTES;
+	$site_root = dirname( ABSPATH, 2 );
+	$debug_log = WP_CONTENT_DIR . '/debug.log';
+
+	// Match how Core decides where the log is, in `wp_debug_mode()`.
+	if ( is_string( WP_DEBUG_LOG ) && ! in_array( strtolower( WP_DEBUG_LOG ), [ 'true', '1' ], true ) ) {
+		$debug_log = WP_DEBUG_LOG;
+	}
+
+	$logs = [
+		$debug_log,
+		$site_root . '/logs/php/error.log',
+		$site_root . '/logs/nginx/error.log',
+	];
+
+	foreach ( $logs as $log ) {
+		trim_log( $log, $max_bytes );
+	}
+}
+
+/**
+ * Cut a log down to its newest entries when it's over the size limit.
+ *
+ * The file is rewritten in place rather than replaced, because nginx keeps its log open, and
+ * would keep writing to a replaced file.
+ *
+ * @param string $path      The log file.
+ * @param int    $max_bytes The size to trim it to.
+ */
+function trim_log( $path, $max_bytes ) {
+	clearstatcache( true, $path );
+
+	if ( ! is_file( $path ) || ! is_writable( $path ) || filesize( $path ) <= $max_bytes ) {
+		return;
+	}
+
+	$file = fopen( $path, 'rb' );
+
+	if ( ! $file ) {
+		return;
+	}
+
+	fseek( $file, -$max_bytes, SEEK_END );
+	$newest_entries = stream_get_contents( $file );
+	fclose( $file );
+
+	if ( false === $newest_entries ) {
+		return;
+	}
+
+	// Start at a line boundary, so the first entry isn't cut in half. A single huge entry is kept
+	// partially, rather than emptying the log.
+	$first_line_end = strpos( $newest_entries, "\n" );
+
+	if ( false !== $first_line_end && $first_line_end < strlen( $newest_entries ) - 1 ) {
+		$newest_entries = substr( $newest_entries, $first_line_end + 1 );
+	}
+
+	file_put_contents( $path, $newest_entries );
 }
 
 /**
