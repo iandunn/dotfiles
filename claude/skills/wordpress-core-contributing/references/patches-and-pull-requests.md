@@ -72,7 +72,7 @@ Model(s): Claude Opus 5.5, Claude Fable 5.2
 Used for: Writing the change and the tests, reviewing them, and drafting this description. I reviewed the result.
 ```
 
-- Name the tool as `Claude Code`. List every model that worked on the change, including the ones that ran the pre-commit reviews. Ian's reviews always use Opus and Fable, so list both, plus any other model that touched the work. Keep `Used for:` to one short sentence that says what AI did, and say that Ian reviewed it.
+- Name the tool as `Claude Code`. List every model that worked on the change, including the ones that ran the pre-commit reviews. The code review runs on the session's model, the security review uses Fable, Sonnet, or nothing, depending on the change, and the advisor runs on the model that `advisorModel` sets in `settings.json`. List the models that actually ran, plus any other model that touched the work. Keep `Used for:` to one short sentence that says what AI did, and say that Ian reviewed it.
 - In a Trac comment that attaches or links a patch, add the same lines. The guidelines don't name Trac, but this skill applies the same rule there.
 - Put the disclosure in the message itself. If AI wrote only part of a comment, format that part as a quote.
 
