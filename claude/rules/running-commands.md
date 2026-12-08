@@ -60,6 +60,8 @@ todo this may not be necessary now that using claude fullscreen TUI  -->
 
 - `git commit` and `git mv` need `dangerouslyDisableSandbox: true` on the first attempt, not as a retry after a failure. My commits are SSH-signed, and `ssh-keygen` can't reach the agent socket from inside the sandbox, so it dies with "Couldn't get agent socket"; `git mv` fails its rename syscall with "Operation not permitted". Both are known and expected, so treating them as a sandbox-caused failure you have to discover first just wastes a round trip. This is the same sanctioned-exception shape as the Chrome close script -- it is not a workaround, and it does not extend to any other command.
 
+- In a repo with a `.relay/` folder, `relay-site pull` and `relay-site publish` need `dangerouslyDisableSandbox: true` on the first attempt. The sandbox denies reads of `~/.relay/credentials.json`, so inside it `relay-site` reports that it isn't logged in. Don't run them in any other repo.
+
 - The problem that the commit is fixing and the solution that the commit implements should be in separate paragraphs.
 
 - If I ask you to open a PR, push the branch first, then use `gh pr create --web --head <branch>` so that I can read and approve it in the browser before it's submitted. `--head` stops gh from pushing or forking on its own, and the hook only auto-approves the command with both flags. For a GitLab MR, use `glab mr create --web --title <title> --description <description>`, without `--fill` or `--push`.
