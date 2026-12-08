@@ -594,6 +594,19 @@ git_fuzzy_merge() {
 	[[ -n "$branch" && "$branch" != "-" ]] && git merge "$branch"
 }
 
+# Succeeds when folder $1 has a CLAUDE.md or CLAUDE.local.md that isn't the global one.
+claude_project_has_marker() {
+	local marker
+
+	for marker in "$1/CLAUDE.md" "$1/CLAUDE.local.md"; do
+		if [[ -f "$marker" ]] && ! [[ "$marker" -ef "$HOME/CLAUDE.md" ]]; then
+			return 0
+		fi
+	done
+
+	return 1
+}
+
 # Force Claude to open in the root folder of a project
 #
 # Claude annoying treats the folder it was launched from as the project root. If the root is ~/local-sites/core/
@@ -606,6 +619,9 @@ git_fuzzy_merge() {
 #
 # This assumes that all projects should have a CLAUDE.md file at the root folder that identifies it as a project
 # and provides project-specific instructions.
+#
+# A CLAUDE.local.md counts the same as a CLAUDE.md, since some projects only have the untracked one.
+# macOS filesystems are case-insensitive, so `claude.md` and `claude.local.md` match too.
 #
 # claude_project_root() walks up from $1 (default $PWD) and outputs the folder that owns the winning CLAUDE.md,
 # or nothing if there isn't one. claude() below is the wrapper that launches from it.
@@ -636,8 +652,9 @@ claude_project_root() {
 	local root=""
 	local local_sites="$HOME/local-sites"
 
-	while [[ "$dir" != "$HOME" && "$dir" != "$local_sites" && "$dir" != "/" ]]; do
-		if [[ -f "$dir/CLAUDE.md" ]] && ! [[ "$dir/CLAUDE.md" -ef "$HOME/CLAUDE.md" ]]; then
+	# -ef rather than string comparison, so a symlinked or differently-cased $HOME still stops the walk.
+	while ! [[ "$dir" -ef "$HOME" || "$dir" -ef "$local_sites" || "$dir" == "/" ]]; do
+		if claude_project_has_marker "$dir"; then
 			root="$dir"
 
 			# -e rather than -d so worktrees and submodules count, where .git is a file.

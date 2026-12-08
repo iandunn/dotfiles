@@ -61,8 +61,8 @@ if [[ ! -d "$projects" ]]; then
 fi
 
 # The launch folder is already the project root -- the `claude` wrapper cd's there before starting -- so
-# there's nothing to resolve, just something to confirm. A folder with no CLAUDE.md isn't a project, and
-# scoping to it would quietly search almost nothing.
+# there's nothing to resolve, just something to confirm. A folder with no CLAUDE.md or CLAUDE.local.md
+# isn't a project, and scoping to it would quietly search almost nothing.
 #
 # $HOME is excluded because ~/CLAUDE.md is a symlink to the global one, not a project's. Scoping to $HOME
 # would also prefix-match every project underneath it.
@@ -71,8 +71,10 @@ search_roots=("$projects")
 scope_warning=""
 
 if [[ $all_projects -eq 0 ]]; then
-	if [[ ! -f "$PWD/CLAUDE.md" ]]; then
-		scope_warning="$PWD has no CLAUDE.md, so it isn't a project. Searching all projects instead."
+	if [[ "$PWD" != "$HOME" && -f "$PWD/CLAUDE.local.md" ]]; then
+		:
+	elif [[ ! -f "$PWD/CLAUDE.md" ]]; then
+		scope_warning="$PWD has no CLAUDE.md or CLAUDE.local.md, so it isn't a project. Searching all projects instead."
 		all_projects=1
 	elif [[ "$PWD/CLAUDE.md" -ef "$HOME/CLAUDE.md" ]]; then
 		scope_warning="$PWD only has the global CLAUDE.md, so it isn't a project. Searching all projects instead."
