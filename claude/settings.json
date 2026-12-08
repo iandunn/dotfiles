@@ -2,6 +2,7 @@
   "autoCompactEnabled": false,
   "cleanupPeriodDays": 1095,
   "env": {
+    "CLAUDE_CODE_PLUGIN_DIRS": "~/dotfiles/claude/mods/turn-separator",
     "ENABLE_CLAUDEAI_MCP_SERVERS": "true",
     "RIPGREP_CONFIG_PATH": "/Users/iandunn/.claude/hooks/ripgrep-read-deny.conf",
     "XDEBUG_MODE": "off"
@@ -277,6 +278,7 @@
       "Edit(~/dotfiles/git/.gitconfig.10up)",
       "Edit(~/dotfiles/git/.gitconfig.cadmv)",
       "Edit(~/dotfiles/git/.gitconfig*)",
+      "Edit(~/dotfiles/claude/mods/**)",
       "Edit(~/.config/git/**)",
       "Edit(//opt/homebrew/etc/gitconfig)",
       "Edit(//etc/gitconfig)",
@@ -883,6 +885,11 @@
   "outputStyle": "Concise",
   "sandbox": {
     "enabled": true,
+    "filesystem": {
+      "denyWrite": [
+        "/Users/iandunn/dotfiles/claude/mods"
+      ]
+    },
     "network": {
       "allowedDomains": [
         "*.github.com",

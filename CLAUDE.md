@@ -15,7 +15,7 @@ Public repo, but some files are intentionally `.gitignore`d because they're priv
 ## Layout
 - `bash/` — `.bashrc`/`.bash_profile`/aliases/functions, Oh My Posh theme (`iandunn.omp.yml`)
 - `git/` — `.gitconfig` + split configs (`.aliases`, `.delta`, `.signing`, per-org `.10up`/`.cadmv`), hooks
-- `claude/` — Claude Code config: `settings.json`, `hooks/`, `bin/`, `skills/` (symlinked to `~/.claude/*`)
+- `claude/` — Claude Code config: `settings.json`, `hooks/`, `bin/`, `skills/` (symlinked to `~/.claude/*`), and `mods/`, which load from their own folders through `CLAUDE_CODE_PLUGIN_DIRS` in `settings.json`
 - `bin/` — install/setup scripts (`install.sh` does the symlinking; `install-*.sh` for brew/npm/composer/wpcli/ai-tools)
 - `wordpress/`, `localwp/`, `phpcs/`, `phpmd/`, `php/`, `wp-cli.yml`, `.eslintrc.js` — WP/PHP dev tooling
 - `keyboards/`, `iterm2/`, `nginx/`, `firefox/`, `.config/` — misc app configs
