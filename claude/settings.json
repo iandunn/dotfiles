@@ -1,4 +1,5 @@
 {
+  "autoCompactEnabled": false,
   "cleanupPeriodDays": 1095,
   "env": {
     "ENABLE_CLAUDEAI_MCP_SERVERS": "true",
@@ -740,6 +741,10 @@
           },
           {
             "type": "command",
+            "command": "python3 ~/.claude/hooks/context-handoff-reminder.py"
+          },
+          {
+            "type": "command",
             "command": "python3 ~/.claude/hooks/iterm-status-dot.py"
           }
         ]
@@ -838,7 +843,7 @@
   "workflowKeywordTriggerEnabled": false,
   "statusLine": {
     "type": "command",
-    "command": "npx -y ccstatusline@latest",
+    "command": "CCSTATUSLINE_CONTEXT_WINDOW_SIZE=400000 npx -y ccstatusline@latest",
     "padding": 0
   },
   "enabledPlugins": {
