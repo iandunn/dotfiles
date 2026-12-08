@@ -855,9 +855,11 @@
     "modern-web-guidance@googlechrome": true,
     "security-guidance@claude-plugins-official": true,
     "claude-security@claude-plugins-official": true,
-    "relay-eng@relay-plugins": true,
+    "relay-eng@relay-plugins": false,
     "relay-pjm@relay-plugins": false,
-    "relay-core@relay-plugins": true,
+    "relay-core@relay-plugins": false,
+    "relay-eng@synced": false,
+    "relay-core@synced": false,
     "superpowers@anthropic-plugin-directory": false
   },
   "extraKnownMarketplaces": {

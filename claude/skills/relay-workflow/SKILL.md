@@ -6,6 +6,8 @@ when_to_use: "Use in any repo with a `.relay/` directory and `requirements/`, be
 
 If the project has Relay set up (a `.relay/` directory plus `requirements/`), then use its workflow and commands on every ticket and make sure its docs stay up to date as you plan and implement tasks.
 
+The Relay plugins are off by default and turned on per repo. If the `/relay-eng:` commands aren't available, stop and tell me to enable `relay-core@relay-plugins` and `relay-eng@relay-plugins` in this repo's `.claude/settings.local.json`, in the folder where sessions start.
+
 Relay runs a feature through five stages, and each one has a command:
 
 | Stage | Command |

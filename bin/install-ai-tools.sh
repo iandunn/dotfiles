@@ -2,9 +2,6 @@
 
 source ~/dotfiles/bash/functions.sh
 
-section "Claude Code"
-npm update -g @anthropic-ai/claude-code
-
 
 # Disabled b/c local now ships an offiicla cli which is better than mcp
 # section "LocalWP Agent Tools"
@@ -100,6 +97,75 @@ claude plugin marketplace add "$RELAY_PLUGINS_DIR"
 claude plugin install relay-eng@relay-plugins
 claude plugin install relay-pjm@relay-plugins
 claude plugin install relay-core@relay-plugins
+
+# `plugin install` re-enables a plugin every time it runs, but these stay off by default, so other
+# repos never reach Relay Cloud. Each Relay repo turns them on in the `.claude/settings.local.json`
+# of the folder where its sessions start.
+claude plugin disable --scope user relay-eng@relay-plugins
+claude plugin disable --scope user relay-pjm@relay-plugins
+claude plugin disable --scope user relay-core@relay-plugins
+
+# The 10up engineering skills are wanted everywhere, even though `relay-eng` is off outside Relay
+# repos, so they're linked as personal skills. `10up-router` and `10up-project-triage` are left out,
+# because they run a script through `${CLAUDE_PLUGIN_ROOT}`, which only resolves inside the plugin.
+section "10up Engineering Skills"
+
+RELAY_ENG_SKILLS_DIR="$RELAY_PLUGINS_DIR/plugins/relay-eng/skills"
+
+TENUP_SKILLS=(
+	10up-block-development
+	10up-block-extensions
+	10up-block-patterns
+	10up-block-themes
+	10up-commit-messages
+	10up-css
+	10up-inner-blocks
+	10up-interactivity-api
+	10up-performance
+	10up-plugin-development
+	10up-scaffold
+	10up-testing
+	10up-toolkit
+	10up-update-plugins
+	10up-wp-framework
+	10up-wp-vite-plugins
+)
+
+mkdir -p "$HOME/.claude/skills"
+
+for skill in "${TENUP_SKILLS[@]}"; do
+	if [ -d "$RELAY_ENG_SKILLS_DIR/$skill" ]; then
+		ln -sfn "$RELAY_ENG_SKILLS_DIR/$skill" "$HOME/.claude/skills/$skill"
+		printf "linked %s\n" "$skill"
+	else
+		# Removes a link left by an earlier run, so the skill doesn't dangle after an upstream rename.
+		if [ "$( readlink "$HOME/.claude/skills/$skill" )" = "$RELAY_ENG_SKILLS_DIR/$skill" ]; then
+			rm "$HOME/.claude/skills/$skill"
+		fi
+		printf "\n⚠️ %s isn't in %s, so it wasn't linked.\n" "$skill" "$RELAY_ENG_SKILLS_DIR"
+	fi
+done
+
+# Removing a skill from the list above doesn't remove its link, so clear out links to skills that
+# are no longer listed.
+for link in "$HOME"/.claude/skills/*; do
+	[ -L "$link" ] || continue
+
+	case "$( readlink "$link" )" in
+		"$RELAY_ENG_SKILLS_DIR/"*) ;;
+		*) continue ;;
+	esac
+
+	skill=$( basename "$link" )
+
+	case " ${TENUP_SKILLS[*]} " in
+		*" $skill "*) ;;
+		*)
+			rm "$link"
+			printf "unlinked %s\n" "$skill"
+			;;
+	esac
+done
 
 # havent used
 # section "Daryll Doc Skills"
