@@ -1,0 +1,6 @@
+{
+  "claudeMdExcludes": [
+    "/Users/iandunn/dotfiles/claude/CLAUDE.md",
+    "/Users/iandunn/dotfiles/.claude/worktrees/*/claude/CLAUDE.md"
+  ]
+}

@@ -12,6 +12,9 @@ Public repo, but some files are intentionally `.gitignore`d because they're priv
 - `CLAUDE.md` (this root file) — gitignored; project instructions applied only when working
   inside this dotfiles repo.
 
+`.claude/settings.json` excludes `claude/CLAUDE.md` in the main checkout and in worktrees, because a dotfiles session that touches a file under `claude/` would otherwise load it a second time as nested memory, on top of `~/CLAUDE.md`. The paths are absolute so they only match this machine's checkout. A session without the `~/CLAUDE.md` symlink, like a cloud session, still gets the repo's copy as nested memory once it touches a file under `claude/`.
+
+
 ## Layout
 - `bash/` — `.bashrc`/`.bash_profile`/aliases/functions, Oh My Posh theme (`iandunn.omp.yml`)
 - `git/` — `.gitconfig` + split configs (`.aliases`, `.delta`, `.signing`, per-org `.10up`/`.cadmv`), hooks
