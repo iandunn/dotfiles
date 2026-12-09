@@ -560,6 +560,17 @@
     "disableBypassPermissionsMode": "disable"
   },
   "model": "opus",
+  "allowedMcpServers": [
+    {
+      "serverName": "chrome-devtools"
+    },
+    {
+      "serverName": "blocked-site-browser"
+    },
+    {
+      "serverName": "local-wp"
+    }
+  ],
   "enabledMcpjsonServers": [
     "local-wp",
     "chrome-devtools"
@@ -665,6 +676,9 @@
     },
     {
       "serverName": "claude.ai Atlassian Rovo"
+    },
+    {
+      "serverName": "claude.ai Relay Cloud"
     }
   ],
   "hooks": {
