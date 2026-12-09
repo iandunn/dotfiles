@@ -289,3 +289,28 @@ for link in "$HOME"/.claude/skills/*; do
 			;;
 	esac
 done
+
+
+
+# These live in private repos that have to be cloned by hand, so a missing clone gets a warning
+# instead of a clone attempt. Each entry is the skill's name and its folder, separated by a colon.
+section "Other Skills"
+
+OTHER_SKILLS=(
+	"writing-in-my-voice:$HOME/Documents/writing-corpus/skill"
+	"writing-relay-briefs:$HOME/vhosts/tools/writing-relay-briefs"
+)
+
+mkdir -p "$HOME/.claude/skills"
+
+for entry in "${OTHER_SKILLS[@]}"; do
+	skill="${entry%%:*}"
+	skill_dir="${entry#*:}"
+
+	if [ -d "$skill_dir" ]; then
+		ln -sfn "$skill_dir" "$HOME/.claude/skills/$skill"
+		printf "linked %s\n" "$skill"
+	else
+		printf "\n⚠️ %s isn't cloned, so %s wasn't linked. Clone its private repo there, then re-run.\n" "$skill_dir" "$skill"
+	fi
+done
