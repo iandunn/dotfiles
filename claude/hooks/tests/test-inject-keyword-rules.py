@@ -86,6 +86,67 @@ class InjectKeywordRulesTest(unittest.TestCase):
         self.assertIn('## Hold / Resume', context)
         self.assertIn('## Parallel Plan', context)
 
+    def test_bare_handoff_injects_session_handoff_rules(self):
+        for prompt in (
+            'handoff', 'Handoff.', '/handoff', 'handoff session', '  Handoff Session \n',
+            'Hand off.', 'hand off session',
+        ):
+            self.assertInjects(prompt, '## Session Handoff')
+
+    def test_handoff_in_a_sentence_is_silent(self):
+        self.assertIsNone(injected_context('handoff?'))
+        self.assertIsNone(injected_context('write the QA handoff for this ticket'))
+        self.assertIsNone(injected_context('handoff the session to QA'))
+        self.assertIsNone(injected_context('/relay-eng:qa-handoff'))
+
+    def test_pickup_with_a_handoff_file_injects_session_handoff_rules(self):
+        self.assertInjects(
+            'pickup /Users/me/project/_notes/handoffs/2026-12-06-foo.md', '## Session Handoff'
+        )
+        self.assertInjects('Pick up _notes/handoffs/2026-12-06-foo.md', '## Session Handoff')
+        self.assertInjects('pickup ~/site/_notes/handoffs/2026-12-06-1530-a.md', '## Session Handoff')
+
+    def test_pickup_accepts_a_path_with_spaces(self):
+        for prompt in (
+            "pickup '/Users/me/My Site/_notes/handoffs/2026-12-06-foo.md'",
+            "pickup '/Users/me/foo+bar (old)/_notes/handoffs/2026-12-06-foo.md'",
+            'pickup /Users/me/My\\ Site/_notes/handoffs/2026-12-06-foo.md',
+        ):
+            self.assertInjects(prompt, '## Session Handoff')
+
+    def test_pickup_ignores_keywords_in_the_handoff_filename(self):
+        context = injected_context('pickup _notes/handoffs/2026-12-06-hold-pplan-go.md')
+        self.assertIn('## Session Handoff', context)
+        self.assertNotIn('## Hold / Resume', context)
+        self.assertNotIn('## Parallel Plan', context)
+
+    def test_relay_pickup_is_silent(self):
+        self.assertIsNone(injected_context('/relay-eng:pickup'))
+        self.assertIsNone(injected_context('/relay-eng:pickup 19805006'))
+        self.assertIsNone(injected_context('pickup the next sprint task'))
+        self.assertIsNone(injected_context('what is in _notes/handoffs/ right now?'))
+
+    def test_pickup_without_a_handoff_file_is_silent(self):
+        self.assertIsNone(injected_context(
+            'pickup the ticket and write a summary into _notes/handoffs/ when done'
+        ))
+        self.assertIsNone(injected_context('pickup _notes/handoffs/../parking-lot.md'))
+        self.assertIsNone(injected_context('pickup _notes/handoffs/2026-12-06-foo.md and push'))
+        self.assertIsNone(injected_context('pickup _notes/handoffs/2026-12-06-foo.txt'))
+        self.assertIsNone(injected_context('pickup my_notes/handoffs/a.md'))
+        self.assertIsNone(injected_context('pickup https://example.test/_notes/handoffs/a.md'))
+        self.assertIsNone(injected_context('pickup \'_notes/handoffs/a.md"'))
+
+    def test_pickup_rejects_shell_syntax_in_the_path(self):
+        for prompt in (
+            'pickup $(touch${IFS}/tmp/x)/_notes/handoffs/a.md',
+            'pickup "$(touch /tmp/x)/_notes/handoffs/a.md"',
+            "pickup '$(touch /tmp/x)/_notes/handoffs/a.md'",
+            "pickup 'x;touch /tmp/x;/_notes/handoffs/a.md'",
+            'pickup `touch /tmp/x;/_notes/handoffs/a.md`',
+        ):
+            self.assertIsNone(injected_context(prompt), prompt)
+
     def test_word_containing_hold_is_silent(self):
         self.assertIsNone(injected_context('replace the placeholder text'))
 
