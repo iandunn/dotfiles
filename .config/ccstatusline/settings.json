@@ -9,6 +9,16 @@
         "rawValue": true
       },
       {
+        "id": "b768e949-2a46-4bcf-96ee-653c9d0c4bae",
+        "type": "custom-text",
+        "customText": " "
+      },
+      {
+        "id": "608611a9-5251-4701-9fad-3cfe6580a70a",
+        "type": "thinking-effort",
+        "rawValue": true
+      },
+      {
         "id": "fb152fd0-dc76-49d6-b2c0-17e05e40001d",
         "type": "separator"
       },
@@ -46,12 +56,13 @@
     ],
     []
   ],
-  "flexMode": "full",
-  "compactThreshold": 60,
   "colorLevel": 2,
+  "defaultPaddingSide": "both",
   "inheritSeparatorColors": false,
   "globalBold": false,
   "gitCacheTtlSeconds": 5,
+  "terminalWidthCacheTtlSeconds": 5,
+  "customCommandCacheTtlSeconds": 0,
   "minimalistMode": false,
   "powerline": {
     "enabled": false,
