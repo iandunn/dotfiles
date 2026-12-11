@@ -962,7 +962,8 @@
       "https://www.homedepot.com/",
       "https://www.lowes.com/",
       "https://www.nytimes.com/",
-      "https://www.wirecutter.com/"
+      "https://www.wirecutter.com/",
+	  "https://swappa.com/"
     ]
   },
   "omitClaudeMd": false
