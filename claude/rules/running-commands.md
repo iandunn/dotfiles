@@ -67,6 +67,7 @@ todo this may not be necessary now that using claude fullscreen TUI  -->
 - If I ask you to open a PR, push the branch first, then use `gh pr create --web --head <branch>` so that I can read and approve it in the browser before it's submitted. `--head` stops gh from pushing or forking on its own, and the hook only auto-approves the command with both flags. For a GitLab MR, use `glab mr create --web --title <title> --description <description>`, without `--fill` or `--push`.
 
 - Before creating a commit:
+	* Start the code review and the security review as soon as the work is ready to commit, without waiting for me to say commit. Saying commit is approval to commit, not the cue to start the reviews. If I say commit before the reviews have covered the current changes, run them first, and commit if they come back clean. I'll say so when I want to commit without them. The work isn't ready while I still have a decision pending on it, like whether to fix a finding from an earlier review. Wait for every pending decision, and make the changes they lead to, before you start or restart the reviews, so they don't have to run again.
 	* If Relay is set up in this repo, then run `relay-site pull` and reserve merge conflicts. Then commit only the relay changes.
 
 	* Check for any commits that were made by other sessions since you started your session. Read them to see if they affect what you're about to commit or work that may come up later in your session.
@@ -86,7 +87,25 @@ todo this may not be necessary now that using claude fullscreen TUI  -->
 	* Both reviews follow the same rules:
 		* Only report findings in the files and hunks you plan to commit, because the working tree often holds other sessions' uncommitted changes. If the session would have produced multiple commits, then review everything that you plan to commit in one pass, rather than doing a review for each individual commit.
 		* Ignore nits and any low-severity/intangible/theoretical findings, and focus on ones that would have a real impact on users or on the system's security.
-		* If everything else comes back clean, then commit. If not, then tell me and plan a fix while you're waiting on me. Describe the problem and the solution at the same time, rather than splitting problems into one section and solutions into the following section.
+		* If both come back clean and I've said commit, then commit. If not, then tell me, and plan a fix for each finding that needs a decision while you're waiting on me. Describe the problem and the solution at the same time, rather than splitting problems into one section and solutions into the following section.
+		* Report the findings in this format, combining both reviews. **Important** and **Medium** hold the findings that need a decision from me, and **Fixed** holds the ones you fixed without needing one. A finding about security, from either review, always goes under its severity, even after you've fixed it, and its fix line starts with **Fixed:** in the past tense instead of **Fix:**. Before you report, run both reviews again on any fix you made, unless the report also has a finding that needs my decision. In that case, report right away, and the restart after my decision covers the fix. A report with a finding under any heading isn't clean, so wait for me to say commit again, even if I already said it. Leave out a heading that has no findings.
+
+			```markdown
+			**Important**
+
+			• `templates/archive-event.php:42`: The archive sorts events by publish date, so an event published today for next spring shows above next week's events.
+				**Fix:** Sort by the `event_date` meta key. Past events could also be hidden, which is the client's call.
+
+			**Medium**
+
+			• `src/js/carousel.js:118`: The carousel autoplays even when the visitor's OS has reduced motion turned on.
+				**Fix:** Skip autoplay when `prefers-reduced-motion` matches.
+
+			**Fixed**
+
+			• `templates/archive.php:23`: The pagination links dropped the category filter on page 2.
+				**Fix:** Added the filter to the pagination arguments.
+			```
 
 - After creating a commit:
 	* Give a summary of what's left to do in this session, the same as if I had explicitly asked "what's left."
