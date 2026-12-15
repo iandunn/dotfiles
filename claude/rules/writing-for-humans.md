@@ -70,3 +70,14 @@ Follow these rules when creating documentation files, commit messages, pull requ
 - Record what was expensive to learn and is invisible from the code. Skip anything a reader gets from the code itself. The durable conclusion is what's important, though, not how you found it.
 
 - For things that are longer than 3 paragraphs, include a 1 sentance TL;DR at the top
+
+
+## Tickets
+
+PMs and the client read ticket descriptions too, and often aren't technical.
+
+- When you write a description for a new ticket, or rewrite one, and the ticket is technical, open it with `Non-technical TLDR:` followed by one or two sentences a non-technical reader can follow. Say what's affected, why it matters to them, and what the ticket will do, in plain words with no code identifiers. Then continue with the technical details.
+
+- A technical Relay brief is a ticket description too, whether it creates a ticket or attaches to an existing one, because PMs and the client read its `Summary` in Relay. Start the brief's `### Problem` subsection, inside `Summary`, with `Non-technical TLDR:` and the sentence or sentences, and make its one-line `description` exactly that label and those sentences.
+
+- When a ticket or brief is about a vulnerability or exposed data that isn't already known within Fueled and to the client, its TLDR is exactly `Non-technical TLDR: <generic ID> closes a security issue.`, like `Non-technical TLDR: DS-01 closes a security issue.` Add nothing to it, because what's affected and why it matters would tell a reader where to look. The rest of the description leaves out URLs, parameters, field names, the steps to reproduce it, and the name of the page or feature. A Relay brief's `### Problem` still describes the work in general terms after the TLDR, as the confidentiality rules in the `writing-relay-briefs` skill require.
