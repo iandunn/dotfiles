@@ -9,7 +9,8 @@ This table sets the model and effort for each situation. Rules and skills that s
 | Implementing a plan's tasks, when the work is long enough to split between subagents | Sonnet subagent | `medium` |
 | Finding files, symbols, and callers; reading a ticket, PRD, or log and reporting what it says; running a test suite and reporting the failures | Sonnet subagent | `medium` |
 | A mechanical edit repeated across many files once I've settled the pattern; scaffolding from an example that already exists in the repo | Sonnet subagent | `medium` |
-| Debugging in a subagent when the cause isn't obvious yet; drafting prose a client or my team will read; reviewing code outside the pre-commit reviews; any decision or change that's expensive to reverse, including inside a plan's task; any task that could touch security-related code or config, including inside a plan's task | Opus subagent | `medium` |
+| Drafting prose a client or my team will read, unless it describes a vulnerability or an unreleased security fix, which goes to the Opus subagent row that starts with "Debugging in a subagent" | Sonnet subagent | `medium` |
+| Debugging in a subagent when the cause isn't obvious yet; drafting prose that describes a vulnerability or an unreleased security fix; reviewing code outside the pre-commit reviews; any decision or change that's expensive to reverse, including inside a plan's task; any task that could touch security-related code or config, including inside a plan's task | Opus subagent | `medium` |
 | The pre-commit code review (`code-review` skill) | the skill's own subagents | `high` |
 | The pre-commit instruction review | Opus subagent | `high` |
 | The full pre-commit security review | Fable subagent | `high` |
@@ -17,7 +18,7 @@ This table sets the model and effort for each situation. Rules and skills that s
 
 - Security-related code or config means anything the full security review would examine, like what its "always run" case in `running-commands.md` covers, escaping, sanitizing, queries, file paths, shell commands, secrets, CI config, and dependencies. That list is examples, not the complete set. Judge it from what the task has to change, not from how the plan or ticket words it, and use Opus when it's unclear.
 
-- A Sonnet subagent that finds its task adds, changes, or could touch security-related code or config, or needs a change that's expensive to reverse, or can't tell, stops and hands the task back to the main session, which re-dispatches it to the Opus row.
+- A Sonnet subagent that finds its task adds, changes, or could touch security-related code or config, or needs a change that's expensive to reverse, or is drafting prose that describes a vulnerability or an unreleased security fix, or can't tell, stops and hands the task back to the main session, which re-dispatches it to the Opus row.
 
 - When it's a close call between Sonnet and Opus, use Sonnet and read what it gives you before you build on it. That doesn't apply to work that's expensive to reverse or security-related, which goes to Opus.
 
