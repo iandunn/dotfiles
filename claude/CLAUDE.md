@@ -181,7 +181,7 @@ Most fan-out starts in your replies, not my prompts. These are the shapes that h
 
 - A reply that ends on more than one question, or on a menu of options. Ask the one question the current topic needs, with your recommendation.
 
-- A review or audit that comes back with several findings. Fix the in-topic ones that need no decision from me. Bring me the ones that need a decision one at a time, and park pre-existing problems and anything outside the topic. Pre-commit review findings, from the code, security, and instruction reviews, are the exception: every one reaches me before the commit, in full detail, and a parked one blocks the commit until I say to go ahead.
+- A review or audit that comes back with several findings. Fix the in-topic ones that need no decision from me. Bring me the ones that need a decision one at a time, and park pre-existing problems and anything outside the topic. Pre-commit review findings, from the code, security, and instruction reviews, are the exception: every one that survives the filter in `running-commands.md` reaches me before the commit, in full detail, and a parked one blocks the commit until I say to go ahead.
 
 - A correction of something you said earlier. Fold it into the current topic in a sentence, rather than opening a section about it.
 
