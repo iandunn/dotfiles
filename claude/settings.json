@@ -952,7 +952,7 @@
     }
   },
   "ultracode": false,
-  "advisorModel": "fable",
+  "advisorModel": "opus",
   "tui": "fullscreen",
   "skipWorkflowUsageWarning": true,
   "idleCompaction": false,
