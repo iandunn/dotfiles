@@ -36,7 +36,7 @@ After editing, confirm `jq -e . .relay/config.json` parses and that `command rg 
 
 Stage the resolved files by name, then run `git commit --no-edit` to keep git's merge message.
 
-Skip the pre-commit code review and security review when every conflict was in Relay docs. The merged code was already reviewed in its own PR, and the docs carry no security risk. If step 1 stopped for code conflicts and the user resolved them, run both reviews over those hunks before committing.
+Skip the pre-commit code review and security review when every conflict was in Relay docs. The merged code was already reviewed in its own PR, and the docs carry no security risk. If step 1 stopped for code conflicts and the user resolved them, run both reviews over those hunks before committing, using the `pre-commit-reviews` skill.
 
 
 ## 3. Pull Relay Cloud

@@ -1,14 +1,14 @@
 ---
 name: responding-to-code-review
 description: "Triages feedback that other people leave on Ian's PRs into 3 buckets: fix, consider, and drop. The most important criteria is whether the impact is tangible. It walks him through the fix items one at a time, briefly describes the rest, and drafts a reply to the reviewer."
-when_to_use: "Use when a teammate, a reviewer, or a reviewer's tool leaves comments, an audit, or a plan on one of Ian's PRs, or when Ian asks you to look at a review of his PR or comments on a ticket. Don't use it for your own pre-commit reviews, which follow the `Commits / PRs` section of `running-commands.md`."
+when_to_use: "Use when a teammate, a reviewer, or a reviewer's tool leaves comments, an audit, or a plan on one of Ian's PRs, or when Ian asks you to look at a review of his PR or comments on a ticket. Don't use it for your own pre-commit reviews, which follow the `pre-commit-reviews` skill."
 ---
 
 # Responding to Code Review
 
 TL;DR: First bring me review findings that have a tangible impact, and briefly describe the rest so I can decide to dig into them or not.
 
-This skill covers feedback that other people leave on my PRs. Your own pre-commit reviews follow the `Commits / PRs` section of `running-commands.md` instead.
+This skill covers feedback that other people leave on my PRs. Your own pre-commit reviews follow the `pre-commit-reviews` skill instead.
 
 
 ## Get the feedback

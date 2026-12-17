@@ -16,6 +16,8 @@ Isolated profiles are fresh on every launch: no persisted wp-admin logins, cooki
 
 Pass an absolute `filePath` under the OS temp dir. Run `getconf DARWIN_USER_TEMP_DIR` to get it (e.g. `/var/folders/.../T/`). The MCP tool only allows writes there.
 
+Move the capture into the project's `.claude/tmp/` immediately afterward and cite that path to the user. Never hand over a `/var/folders/...` path, since it's ephemeral.
+
 ## Closing the browser
 
 On request, or when done with it:

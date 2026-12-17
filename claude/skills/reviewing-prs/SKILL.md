@@ -1,7 +1,7 @@
 ---
 name: reviewing-prs
 description: "Reviews someone else's GitHub PR or GitLab MR from a link: a code review and a security review run in parallel, every finding is re-verified, a review comment anchored to a verified line is drafted for each one, and the high and medium issues are walked through one at a time, with each draft shown only on request. A PR in a stack gets every unapproved PR in the stack reviewed."
-when_to_use: "Use when Ian gives a PR or MR link (or number) and asks for a review, or types /reviewing-prs. Also use for a stack of PRs. Don't use it for feedback other people left on Ian's own PRs (use responding-to-code-review), or for his pre-commit reviews, which follow the `Commits / PRs` section of `running-commands.md`. Follow all steps in order; do not shortcut based on this description."
+when_to_use: "Use when Ian gives a PR or MR link (or number) and asks for a review or cr, or types /reviewing-prs. Also use for a stack of PRs. Don't use it for feedback other people left on Ian's own PRs (use responding-to-code-review), or for his pre-commit reviews, which follow the `pre-commit-reviews` skill. Follow all steps in order; do not shortcut based on this description."
 argument-hint: "<PR or MR URL or number>"
 ---
 

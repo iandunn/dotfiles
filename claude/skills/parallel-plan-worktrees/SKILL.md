@@ -20,7 +20,7 @@ When the session root isn't a git repo -- a site root like `~/local-sites/10up/d
 
 Until the `go` patch applies, run all verification (`tsc`, `lint`, `test`) from inside the worktree, and confirm the files under test actually contain the change -- `rg` for a distinctive string. A green run against the wrong tree is worse than no run.
 
-When you commit to the work tree, make sure the same code review and security review passes run, and then iterate based on them. That catches issues early so that they don't delay attaching to the main tree.
+When you commit to the work tree, make sure the same pre-commit reviews run, using the `pre-commit-reviews` skill, and then iterate based on them. That catches issues early so that they don't delay attaching to the main tree.
 
 ## Patching back on `go`
 

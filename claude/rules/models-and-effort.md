@@ -1,6 +1,6 @@
 # Models and Effort
 
-This table sets the model and effort for each situation. Rules and skills that start a subagent, like the pre-commit reviews in `running-commands.md` and the reviews in the `reviewing-prs` skill, take their model and effort from it. Never use Haiku for anything.
+This table sets the model and effort for each situation. Rules and skills that start a subagent, like the pre-commit reviews in the `pre-commit-reviews` skill and the reviews in the `reviewing-prs` skill, take their model and effort from it. Never use Haiku for anything.
 
 | Situation | Model | Effort |
 |---|---|---|
@@ -14,9 +14,9 @@ This table sets the model and effort for each situation. Rules and skills that s
 | The pre-commit code review (`code-review` skill) | the skill's own subagents | `high` |
 | The pre-commit instruction review | Opus subagent | `high` |
 | The full pre-commit security review | Fable subagent | `high` |
-| The security check on a version bump, and the narrow security re-check on a fix, from `running-commands.md`, only when that case clearly applies | Sonnet subagent | `medium` |
+| The security check on a version bump, and the narrow security re-check on a fix, from the `pre-commit-reviews` skill, only when that case clearly applies | Sonnet subagent | `medium` |
 
-- Security-related code or config means anything the full security review would examine, like what its "always run" case in `running-commands.md` covers, escaping, sanitizing, queries, file paths, shell commands, secrets, CI config, and dependencies. That list is examples, not the complete set. Judge it from what the task has to change, not from how the plan or ticket words it, and use Opus when it's unclear.
+- Security-related code or config means anything the full security review would examine, like entry points (REST routes, AJAX and form handlers, auth, capability and nonce checks, redirects, external HTTP calls), scripts and runbooks that touch production data or credentials or move data between environments, permission hooks and rules, sandbox config, prose that changes what an agent may do, a command or tool it uses, what outside content reaches it, where data it saves or publishes goes, or when a review, an approval, or a confirmation is required, escaping, sanitizing, queries, file paths, shell commands, secrets, CI config, and dependencies. That list is examples, not the complete set. Judge it from what the task has to change, not from how the plan or ticket words it, and use Opus when it's unclear.
 
 - A Sonnet subagent that finds its task adds, changes, or could touch security-related code or config, or needs a change that's expensive to reverse, or is drafting prose that describes a vulnerability or an unreleased security fix, or can't tell, stops and hands the task back to the main session, which re-dispatches it to the Opus row.
 
