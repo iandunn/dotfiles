@@ -82,7 +82,7 @@ Each question you asked Ian that he hasn't answered, with your recommendation.
 
 
 ## Parked items
-Each item this session added to the parking lot, as the parking lot file's path, its tier, and the item's first sentence, so the new session can find it.
+Each item this session added to the parking lot, as the parking lot file's path, its tier, and the item's `Title`, or its first sentence for an older bullet entry without one, so the new session can find it.
 
 
 ## Next step
